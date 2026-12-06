@@ -1044,7 +1044,12 @@ def main():
     # подстраховка: если состояние в репозитории потеряло записи,
     # подтягиваем их из облака (приложение и бот будут показывать одно и то же)
     try:
-        svc_restore_from_cloud(state)
+        restored = svc_restore_from_cloud(state)
+        if restored:
+            # ВАЖНО: сразу сохраняем — иначе восстановление останется только в памяти
+            save_state(state)
+            git_commit_state()
+            print(f"svc_restore: сохранено {restored} записей", flush=True)
     except Exception as e:
         print(f"svc_restore error: {e}", flush=True)
 
