@@ -55,6 +55,9 @@ GH_PAT = os.environ.get("GH_PAT", "")
 GIST_ID = os.environ.get("REMINDER_GIST_ID", "")
 DEFAULT_TZ = os.environ.get("DEFAULT_TZ", "Europe/Moscow")
 SERVICE_KEY = os.environ.get("SERVICE_KEY", "").strip()
+# Синхронизация обслуживания с приложением (Cloudflare Worker)
+SYNC_URL = os.environ.get("SYNC_URL", "").strip()
+SVC_SECRET = os.environ.get("SVC_SECRET", "").strip()
 API_BASE = os.environ.get("TG_API_BASE", "https://api.telegram.org")
 
 USE_GIST = bool(GH_PAT and GIST_ID)
@@ -374,6 +377,29 @@ def display_name(user):
     return name or "Участник"
 
 
+def svc_cloud(method, **payload):
+    """Отправляем запись обслуживания в Cloudflare Worker.
+
+    Приложение читает оттуда СВОИ суммы и показывает их в смене.
+    Если облако недоступно — бот продолжает работать, просто данные
+    останутся только в беседе.
+    """
+    if not (SYNC_URL and SVC_SECRET):
+        return False
+    try:
+        res = http_json(
+            f"{SYNC_URL.rstrip('/')}/svc/{method}",
+            payload,
+            headers={"X-Bot-Secret": SVC_SECRET},
+        )
+        if res and res.get("ok"):
+            return True
+        print(f"svc_cloud {method} failed: {res}", file=sys.stderr)
+    except Exception as e:
+        print(f"svc_cloud {method} error: {e}", file=sys.stderr)
+    return False
+
+
 def reaction_ok(message):
     """Тихое подтверждение: 👍 на записанное сообщение."""
     res = tg(
@@ -490,6 +516,8 @@ def handle_service_command(name, arg, msg, state):
             return True
         chat_rec = upsert_chat(state, chat_id)
         chat_rec["e"] = [e for e in chat_rec["e"] if e is not target]
+        svc_cloud("delete", user_id=target["u"], chat_id=chat_id,
+                  msg_id=target.get("m"))
         tg("sendMessage", chat_id=chat_id,
            text=f"Удалил: {esc(target['n'])} — <b>{fmt_money(target['a'])}</b>", parse_mode="HTML")
         return True
@@ -503,6 +531,7 @@ def handle_service_command(name, arg, msg, state):
             return True
         last = max(mine, key=lambda e: e["t"])
         chat_rec["e"] = [e for e in chat_rec["e"] if e is not last]
+        svc_cloud("delete", user_id=last["u"], chat_id=chat_id, msg_id=last.get("m"))
         tg("sendMessage", chat_id=chat_id,
            text=f"Убрал твою последнюю запись: <b>{fmt_money(last['a'])}</b>", parse_mode="HTML")
         return True
@@ -519,6 +548,9 @@ def handle_service_command(name, arg, msg, state):
             return True
         count = len(entries_for(state, chat_id))
         upsert_chat(state, chat_id)["e"] = []
+        # чистим и облачные записи этой беседы (по всем участникам)
+        for uid_key in set(list((state.get("svc", {}).get(str(chat_id)) or {}).get("seen_users") or [])):
+            svc_cloud("clear", user_id=uid_key, chat_id=chat_id)
         tg("sendMessage", chat_id=chat_id, text=f"Очистил. Удалено записей: {count}.")
         return True
 
@@ -581,6 +613,10 @@ def handle_group_message(msg, state):
         "d": local_date,
         "t": ts,
     })
+    # и в облако — чтобы официант увидел сумму в приложении
+    svc_cloud("add", user_id=user.get("id"), chat_id=chat_id,
+              msg_id=msg.get("message_id"), amount=amount,
+              date=local_date, ts=ts, name=display_name(user))
     # тихое подтверждение; если реакции нет — просто молчим, чтобы не спамить
     reaction_ok(msg)
 
