@@ -71,7 +71,7 @@ KEEP_DAYS = 200
 # --------------------------------------------------------------------------
 # HTTP helpers
 # --------------------------------------------------------------------------
-def http_json(url, payload=None, method=None, headers=None):
+def http_json(url, payload=None, method=None, headers=None, timeout=30):
     data = None
     hdrs = {"Accept": "application/json"}
     if headers:
@@ -81,7 +81,7 @@ def http_json(url, payload=None, method=None, headers=None):
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method or ("POST" if data else "GET"))
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")
@@ -90,7 +90,10 @@ def http_json(url, payload=None, method=None, headers=None):
 
 
 def tg(method, **params):
-    return http_json(f"{TG}/{method}", params)
+    timeout = 30
+    if method == "getUpdates":
+        timeout = int(params.get("timeout") or 0) + 20
+    return http_json(f"{TG}/{method}", params, timeout=timeout)
 
 
 # --------------------------------------------------------------------------
@@ -266,6 +269,14 @@ def fmt_money_plain(v):
     if abs(v - round(v)) < 0.005:
         return f"{int(round(v)):,}".replace(",", " ")
     return f"{v:,.2f}".replace(",", " ").replace(".", ",")
+
+
+MONTHS_RU = ["январь", "февраль", "март", "апрель", "май", "июнь",
+             "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
+
+
+def month_title(d):
+    return f"{MONTHS_RU[d.month - 1]} {d.year}"
 
 
 def esc(s):
@@ -456,7 +467,7 @@ def handle_service_command(name, arg, msg, state):
     if name in ("месяц", "month", "топ"):
         since = today.replace(day=1)
         total, people = period_stats(entries_for(state, chat_id), tz, since, today)
-        title = f"Обслуживание · {today.strftime('%B %Y')}".capitalize()
+        title = f"Обслуживание · {month_title(today)}"
         tg("sendMessage", chat_id=chat_id, parse_mode="HTML",
            text=render_stats(title, total, people))
         return True
@@ -704,6 +715,106 @@ def send_reminders(state, now_utc):
             print(f"reminder sent to {user_id}")
 
 
+def poll_once(state, wait=0):
+    """Один цикл: забрать апдейты + напоминания. Возвращает число апдейтов."""
+    offset = int(state.get("offset") or 0)
+    updates = tg("getUpdates", offset=offset, timeout=wait, allowed_updates=["message"])
+    got = 0
+    if updates and updates.get("ok"):
+        for upd in updates["result"]:
+            state["offset"] = upd["update_id"] + 1
+            got += 1
+            if "message" in upd:
+                try:
+                    handle_message(upd["message"], state)
+                except Exception as e:
+                    print(f"handle_message error: {e}", file=sys.stderr)
+    return got, bool(updates and updates.get("ok"))
+
+
+def save_if_changed(state, last_saved):
+    """Сохраняем на диск только если состояние изменилось (иначе лишние коммиты)."""
+    cur = json.dumps(state, sort_keys=True, ensure_ascii=False, default=str)
+    if cur == last_saved:
+        return last_saved
+    save_state(state)
+    return cur
+
+
+def git_commit_state():
+    """Коммитим state в репозиторий прямо из процесса — чтобы не потерять данные,
+    если job убьют по таймауту без возможности выполнить шаг после."""
+    if USE_GIST:
+        return  # в gist пишем напрямую, git не нужен
+    import subprocess
+    try:
+        st = subprocess.run(["git", "status", "--porcelain", "bot/state.json"],
+                            capture_output=True, text=True, timeout=30)
+        if not st.stdout.strip():
+            return
+        subprocess.run(["git", "config", "user.name", "smena-bot"], timeout=15)
+        subprocess.run(["git", "config", "user.email", "smena-bot@users.noreply.github.com"], timeout=15)
+        subprocess.run(["git", "add", "bot/state.json"], timeout=15)
+        subprocess.run(["git", "commit", "-m", "bot: state update [skip ci]"],
+                       capture_output=True, timeout=30)
+        # если кто-то успел запушить — подтягиваем и повторяем
+        for attempt in range(3):
+            push = subprocess.run(["git", "push"], capture_output=True, text=True, timeout=60)
+            if push.returncode == 0:
+                return
+            subprocess.run(["git", "pull", "--rebase", "--autostash"],
+                           capture_output=True, timeout=60)
+        print("git push не удался после 3 попыток", file=sys.stderr)
+    except Exception as e:
+        print(f"git commit failed: {e}", file=sys.stderr)
+
+
+def run_forever(state, max_minutes=330):
+    """Long polling: отвечаем за секунды.
+
+    GitHub не даёт job'у жить больше 6 часов — за 5.5 часов до конца
+    останавливаемся сами и корректно сохраняем состояние.
+    """
+    started = datetime.now(tz=ZoneInfo("UTC"))
+    last_saved = json.dumps(state, sort_keys=True, ensure_ascii=False, default=str)
+    last_reminder_check = 0
+    last_committed = datetime.now(tz=ZoneInfo("UTC")).timestamp()
+    print(f"long polling: старт {started.isoformat()}, лимит {max_minutes} мин")
+    while True:
+        elapsed = (datetime.now(tz=ZoneInfo("UTC")) - started).total_seconds()
+        if elapsed > max_minutes * 60:
+            print("время вышло — сохраняюсь и завершаюсь, следующий job подхватит")
+            save_state(state)
+            git_commit_state()
+            break
+        try:
+            got, ok = poll_once(state, wait=50)
+            if got:
+                last_saved = save_if_changed(state, last_saved)
+                print(f"обработано апдейтов: {got}")
+        except Exception as e:
+            print(f"poll error: {e}", file=sys.stderr)
+            import time as _t
+            _t.sleep(5)
+            continue
+
+        # периодически коммитим, чтобы данные не потерялись при жёстком завершении
+        now_ts_check = datetime.now(tz=ZoneInfo("UTC")).timestamp()
+        if now_ts_check - last_committed > 180:
+            last_committed = now_ts_check
+            git_commit_state()
+
+        # напоминания проверяем раз в минуту
+        now_ts = datetime.now(tz=ZoneInfo("UTC")).timestamp()
+        if now_ts - last_reminder_check > 60:
+            last_reminder_check = now_ts
+            try:
+                send_reminders(state, datetime.now(tz=ZoneInfo("UTC")))
+                last_saved = save_if_changed(state, last_saved)
+            except Exception as e:
+                print(f"reminders error: {e}", file=sys.stderr)
+
+
 def main():
     now_utc = datetime.now(tz=ZoneInfo("UTC"))
     state = load_state()
@@ -713,24 +824,25 @@ def main():
         if me and me.get("ok"):
             state["_bot_username"] = me["result"]["username"]
 
-    offset = int(state.get("offset") or 0)
-    updates = tg("getUpdates", offset=offset, timeout=0, allowed_updates=["message"])
-    if updates and updates.get("ok"):
-        for upd in updates["result"]:
-            state["offset"] = upd["update_id"] + 1
-            if "message" in upd:
-                try:
-                    handle_message(upd["message"], state)
-                except Exception as e:
-                    print(f"handle_message error: {e}", file=sys.stderr)
+    mode = os.environ.get("BOT_MODE", "once").strip().lower()
 
+    if mode == "loop":
+        try:
+            run_forever(state, max_minutes=int(os.environ.get("BOT_MAX_MINUTES", "330")))
+        finally:
+            save_state(state)
+        print("loop finished", datetime.now(tz=ZoneInfo("UTC")).isoformat())
+        return
+
+    # разовый прогон (cron / ручной запуск)
+    got, _ = poll_once(state, wait=0)
     try:
         send_reminders(state, now_utc)
     except Exception as e:
         print(f"reminders error: {e}", file=sys.stderr)
 
     save_state(state)
-    print("tick done", now_utc.isoformat())
+    print("tick done", now_utc.isoformat(), f"updates={got}")
 
 
 if __name__ == "__main__":
