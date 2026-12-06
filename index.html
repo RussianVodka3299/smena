@@ -536,7 +536,7 @@
         <span id="accId">Загружается…</span>
       </div>
     </div>
-    <div class="acc-note">Данные хранятся на этом устройстве и привязаны к аккаунту. У разных аккаунтов — разные данные.</div>
+    <div class="acc-note" id="accSyncHint">Данные синхронизируются между устройствами и хранятся на сервере</div>
   </div>
 
   <button class="btn-primary" id="settingsDone">Готово</button>
@@ -697,6 +697,130 @@
   var LEGACY_KEY = 'shift-app-v2';
   var memStore = null;
 
+  /* ================== ХРАНЕНИЕ: 3 локальных слоя + сервер ==================
+     Слой 1  localStorage     — быстро, но может чиститься в WebView
+     Слой 2  DeviceStorage    — отдельное хранилище Telegram (Bot API 9.0)
+     Слой 3  IndexedDB        — независимая от первых двух база браузера
+     Слой 4  сервер (Worker)  — переживает потерю телефона, нужен для синхронизации
+
+     При старте читаем ВСЕ слои и берём самый свежий (по полю updated).
+     Пишем — во все доступные сразу. Если один слой вычистили, данные
+     поднимутся из другого.                                                       */
+
+  var SYNC_URL = 'https://smena-sync.smena-app.workers.dev';
+  var IDB_NAME = 'smena-db';
+  var IDB_STORE = 'kv';
+  var idbCache = null;         // последнее прочитанное из IndexedDB
+  var deviceCache = null;      // последнее прочитанное из DeviceStorage
+  var serverState = null;      // копия с сервера
+  var syncStatus = 'idle';     // idle | syncing | ok | error | offline
+
+  /* ---------- слой 2: Telegram DeviceStorage ---------- */
+  function deviceAvailable(){
+    try{
+      return !!(tgApp && tgApp.isVersionAtLeast && tgApp.isVersionAtLeast('9.0') && tgApp.DeviceStorage);
+    }catch(e){ return false; }
+  }
+  function deviceKey(){
+    return 'state_' + ACCOUNT;   // только A-Za-z0-9_ разрешены
+  }
+  function deviceRead(cb){
+    if(!deviceAvailable()){ cb(null); return; }
+    try{
+      tgApp.DeviceStorage.getItem(deviceKey(), function(err, val){
+        if(err || !val){ cb(null); return; }
+        try{ cb(JSON.parse(val)); }catch(e){ cb(null); }
+      });
+    }catch(e){ cb(null); }
+  }
+  function deviceWrite(value){
+    if(!deviceAvailable()) return;
+    try{
+      tgApp.DeviceStorage.setItem(deviceKey(), JSON.stringify(value), function(){});
+    }catch(e){}
+  }
+
+  /* ---------- слой 3: IndexedDB ---------- */
+  function idbOpen(cb){
+    try{
+      if(!window.indexedDB){ cb(null); return; }
+      var req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = function(){ req.result.createObjectStore(IDB_STORE); };
+      req.onsuccess = function(){ cb(req.result); };
+      req.onerror = function(){ cb(null); };
+    }catch(e){ cb(null); }
+  }
+  function idbRead(cb){
+    idbOpen(function(db){
+      if(!db){ cb(null); return; }
+      try{
+        var tx = db.transaction(IDB_STORE, 'readonly');
+        var rq = tx.objectStore(IDB_STORE).get(KEY);
+        rq.onsuccess = function(){
+          var v = rq.result;
+          if(typeof v === 'string'){ try{ v = JSON.parse(v); }catch(e){ v = null; } }
+          cb(v || null);
+        };
+        rq.onerror = function(){ cb(null); };
+      }catch(e){ cb(null); }
+    });
+  }
+  function idbWrite(value){
+    idbOpen(function(db){
+      if(!db) return;
+      try{
+        var tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(typeof value === 'string' ? value : JSON.stringify(value), KEY);
+      }catch(e){}
+    });
+  }
+
+  /* ---------- слой 4: сервер ---------- */
+  function initDataHeader(){
+    try{ return (tgApp && tgApp.initData) || ''; }catch(e){ return ''; }
+  }
+  function serverReady(){
+    return !!(TG_USER_ID && initDataHeader());   // вне Telegram сервер недоступен
+  }
+  function serverFetch(cb){
+    if(!serverReady()){ cb(null, 'no_auth'); return; }
+    try{
+      fetch(SYNC_URL + '/state', { headers: { 'X-Init-Data': initDataHeader() } })
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if(j && j.ok && !j.empty && j.state){ cb(j.state, null); }
+          else { cb(null, j && j.ok ? 'empty' : 'error'); }
+        })
+        .catch(function(){ cb(null, 'offline'); });
+    }catch(e){ cb(null, 'offline'); }
+  }
+  var pushTimer = null;
+  function serverPush(force){
+    if(!serverReady()) return;
+    if(pushTimer && !force) return;
+    if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
+    var doPush = function(){
+      syncStatus = 'syncing'; updateSyncBadge();
+      try{
+        fetch(SYNC_URL + '/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Init-Data': initDataHeader() },
+          body: JSON.stringify({ state: state })
+        })
+          .then(function(r){ return r.json(); })
+          .then(function(j){
+            syncStatus = (j && j.ok) ? 'ok' : 'error';
+            updateSyncBadge();
+          })
+          .catch(function(){ syncStatus = 'error'; updateSyncBadge(); });
+      }catch(e){ syncStatus = 'error'; updateSyncBadge(); }
+    };
+    // не спамим сервер: отправляем не чаще раза в 1.5 секунды
+    if(force){ doPush(); }
+    else { pushTimer = setTimeout(function(){ pushTimer = null; doPush(); }, 1500); }
+  }
+
+  /* ---------- чтение: выбираем самый свежий слой ---------- */
   function readLocal(){
     try{
       var raw = localStorage.getItem(KEY);
@@ -704,18 +828,68 @@
     }catch(e){}
     return memStore;
   }
+
+  /** Любая копия снаружи (сервер, DeviceStorage, IndexedDB) может быть неполной.
+      Приводим её к рабочему виду: month, selected, types обязательны. */
+  function normalizeState(st){
+    if(!st || typeof st !== 'object') return null;
+    if(!st.shifts || typeof st.shifts !== 'object') return null;
+    var t = new Date();
+    if(!st.month || typeof st.month.y !== 'number' || typeof st.month.m !== 'number'){
+      st.month = { y: t.getFullYear(), m: t.getMonth() };
+    }
+    if(typeof st.selected !== 'string' || !st.selected){
+      st.selected = keyOf(t.getFullYear(), t.getMonth(), t.getDate());
+    }
+    if(!Array.isArray(st.types) || !st.types.length){
+      st.types = [{ id:'t1', name:'Смена', rate:0, color:PALETTE[0] }];
+    }
+    if(typeof st.userName !== 'string') st.userName = '';
+    if(typeof st.updated !== 'number') st.updated = 0;
+    if(!st.month || st.month.y < 2000 || st.month.y > 2100){
+      st.month = { y: t.getFullYear(), m: t.getMonth() };
+    }
+    if(st.month.m < 0 || st.month.m > 11){ st.month = { y: t.getFullYear(), m: t.getMonth() }; }
+    return st;
+  }
+
+  function stateTime(st){
+    return (st && typeof st.updated === 'number') ? st.updated : 0;
+  }
+  function shiftCount(st){
+    return (st && st.shifts) ? Object.keys(st.shifts).length : 0;
+  }
+
+  /** Выбрать лучшую версию: больше смен; при равенстве — свежее обновление. */
+  function pickBest(candidates){
+    var best = null;
+    for(var i = 0; i < candidates.length; i++){
+      var c = candidates[i];
+      if(!c) continue;
+      c = normalizeState(c);
+      if(!c) continue;
+      if(!best) { best = c; continue; }
+      var a = shiftCount(c), b = shiftCount(best);
+      if(a > b) { best = c; }
+      else if(a === b && stateTime(c) > stateTime(best)) { best = c; }
+    }
+    return best;
+  }
+
+  /* ---------- запись во все слои ---------- */
   function writeLocal(){
     memStore = state;
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
+    deviceWrite(state);
+    idbWrite(state);
   }
-
-  /* CloudStorage удалён: он был привязан к устройству, а не к аккаунту. */
 
   /* ---------- persist (local always, cloud when available) ---------- */
   function persist(){
     state.updated = Date.now();
     writeLocal();
     updateSyncBadge();
+    serverPush(false);      // на сервер — с задержкой, чтобы не спамить
   }
 
   /* ---------- fresh start (no demo data) ---------- */
@@ -734,12 +908,38 @@
     };
   }
 
-  var state = readLocal();
+  /* ===== СТАРТ: собираем данные из всех слоёв и берём самый свежий =====
+     Локальные слои читаются синхронно/быстро, сервер — асинхронно.
+     Сначала поднимаемся на локальных, потом (если есть) сверяемся с сервером. */
+  var state = normalizeState(readLocal());
   var isFirstRun = false;
   if(!state || !state.types || !state.shifts){
     state = freshState();
     isFirstRun = true;
-    writeLocal();            // local only — never push empty state to the cloud
+  }
+
+  /** Догружаем DeviceStorage и IndexedDB (асинхронно) и при необходимости
+      заменяем состояние на более полное. */
+  function hydrateLocalLayers(done){
+    var pending = 2;
+    var found = [];
+    function tryFinish(){
+      pending--;
+      if(pending > 0) return;
+      var best = pickBest([state].concat(found));
+      if(best && best !== state && (shiftCount(best) > shiftCount(state) ||
+         (shiftCount(best) === shiftCount(state) && stateTime(best) > stateTime(state)))){
+        state = best;
+        remountFromState();
+      }
+      // рассовываем лучшее во все слои, чтобы они не разъезжались
+      writeLocal();
+      if(done) done();
+    }
+    try{ deviceRead(function(v){ v = normalizeState(v); if(v) found.push(v); tryFinish(); }); }
+    catch(e){ found = found || []; tryFinish(); }
+    try{ idbRead(function(v){ v = normalizeState(v); if(v) found.push(v); tryFinish(); }); }
+    catch(e){ tryFinish(); }
   }
   var today = new Date();
   var activeTypeId = null;
@@ -1291,6 +1491,12 @@
       } else {
         idd.textContent = 'Открыто вне Telegram — данные только на этом устройстве';
       }
+      var hint = document.getElementById('accSyncHint');
+      if(hint){
+        hint.textContent = (user && user.id)
+          ? 'Данные синхронизируются между устройствами и хранятся на сервере'
+          : 'Откройте приложение через Telegram, чтобы включить синхронизацию';
+      }
     }
   }
 
@@ -1400,6 +1606,14 @@
       state = freshState();
       state.updated = Date.now();
       writeLocal();
+      // чистим и облако, иначе при следующем входе данные вернутся с сервера
+      if(serverReady()){
+        try{
+          fetch(SYNC_URL + '/state', {
+            method: 'DELETE', headers: { 'X-Init-Data': initDataHeader() }
+          }).then(function(){ serverPush(true); }).catch(function(){});
+        }catch(e){}
+      }
       hap('err');
       closeLayers();
       renderAll();
@@ -1427,13 +1641,63 @@
 
   renderAll();
 
+  /* ---------- подъём слоёв и синхронизация с сервером ---------- */
+  function bootHydrate(){
+    hydrateLocalLayers(function(){
+      renderAll();
+      updateSyncBadge();
+
+      // сервер: если там больше данных или они свежее — забираем
+      serverFetch(function(remote, err){
+        remote = normalizeState(remote);
+        if(remote && remote.shifts){
+          var remoteBetter =
+            shiftCount(remote) > shiftCount(state) ||
+            (shiftCount(remote) === shiftCount(state) && stateTime(remote) > stateTime(state));
+          if(remoteBetter){
+            state = remote;
+            writeLocal();          // кладём свежее во все локальные слои
+            remountFromState();
+            syncStatus = 'ok';
+            updateSyncBadge();
+            return;
+          }
+        }
+        // локальные данные не хуже — отправляем их на сервер
+        if(err === 'empty'){ serverPush(true); syncStatus = 'ok'; }
+        else if(err === 'no_auth'){ syncStatus = 'idle'; }
+        else if(err === 'offline'){ syncStatus = 'error'; }
+        else { syncStatus = 'ok'; }
+        updateSyncBadge();
+      });
+    });
+  }
+  bootHydrate();
+
   /* ---------- sync badge + cloud merge ---------- */
+  /** Перерисовать всё после подмены состояния (например, подтянули с сервера). */
+  function remountFromState(){
+    try{ renderAll(); }catch(e){}
+    try{ renderStats(); }catch(e){}
+    try{ updateSyncBadge(); }catch(e){}
+  }
+
   function updateSyncBadge(){
     var el = document.getElementById('syncBadge');
     if(!el) return;
     var n = Object.keys(state.shifts || {}).length;
-    el.textContent = n > 0 ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен')) : 'Данные на этом устройстве';
-    el.dataset.st = 'ok';
+    var base = n > 0
+      ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен'))
+      : 'Данные на этом устройстве';
+    if(!serverReady()){
+      el.textContent = base;
+      el.dataset.st = 'ok';
+      return;
+    }
+    if(syncStatus === 'syncing'){ el.textContent = 'Синхронизация…'; el.dataset.st = 'sync'; }
+    else if(syncStatus === 'error'){ el.textContent = base + ' · в облаке старая'; el.dataset.st = 'warn'; }
+    else if(syncStatus === 'ok'){ el.textContent = base + ' · в облаке'; el.dataset.st = 'ok'; }
+    else { el.textContent = base; el.dataset.st = 'ok'; }
   }
 
 
