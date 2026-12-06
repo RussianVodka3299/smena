@@ -212,15 +212,22 @@ def merge_state(local, remote):
     return out
 
 
+MERGE_ON_SAVE = True   # выключается в live-режиме: там процесс единственный
+
+
 def read_remote_state():
     """Читаем состояние прямо из git (то, что лежит в репозитории сейчас)."""
     import subprocess
     try:
-        subprocess.run(["git", "fetch", "origin", "main"], capture_output=True, timeout=60)
+        r = subprocess.run(["git", "fetch", "origin", "main"],
+                           capture_output=True, timeout=45)
+        if r.returncode != 0:
+            return load_state()
         subprocess.run(["git", "checkout", "origin/main", "--", "bot/state.json"],
                        capture_output=True, timeout=30)
     except Exception as e:
         print(f"git fetch failed: {e}", file=sys.stderr)
+        return load_state()
     return load_state()
 
 
@@ -273,7 +280,7 @@ def save_state(state, merge=True):
     merge=True — перед записью подтягиваем то, что уже лежит в репозитории,
     и объединяем. Это защита от затирания: другой процесс мог успеть записать.
     """
-    if merge:
+    if merge and MERGE_ON_SAVE:
         try:
             remote = read_remote_state()
             state = merge_state(state, remote)
@@ -834,6 +841,7 @@ def send_reminders(state, now_utc):
 def poll_once(state, wait=0):
     """Один цикл: забрать апдейты + напоминания. Возвращает число апдейтов."""
     offset = int(state.get("offset") or 0)
+    # страховка: Telegram иногда держит соединение дольше нужного
     updates = tg("getUpdates", offset=offset, timeout=wait, allowed_updates=["message"])
     got = 0
     if updates and updates.get("ok"):
@@ -904,10 +912,14 @@ def run_forever(state, max_minutes=330):
             git_commit_state()
             break
         try:
+            print(f"[{datetime.now(tz=ZoneInfo('UTC')).strftime('%H:%M:%S')}] poll start (offset={state.get('offset')})",
+                  flush=True)
             got, ok = poll_once(state, wait=50)
             if got:
                 last_saved = save_if_changed(state, last_saved)
-                print(f"обработано апдейтов: {got}")
+                print(f"обработано апдейтов: {got}, offset -> {state.get('offset')}", flush=True)
+            else:
+                print(f"[{datetime.now(tz=ZoneInfo('UTC')).strftime('%H:%M:%S')}] пусто", flush=True)
         except Exception as e:
             print(f"poll error: {e}", file=sys.stderr)
             import time as _t
@@ -941,6 +953,12 @@ def main():
             state["_bot_username"] = me["result"]["username"]
 
     mode = os.environ.get("BOT_MODE", "once").strip().lower()
+
+    # В live-режиме процесс единственный: состояние в его памяти — истина.
+    # Слияние с git здесь только вредит: лишние fetch и риск зацикливания.
+    global MERGE_ON_SAVE
+    if mode == "loop":
+        MERGE_ON_SAVE = False
 
     if mode == "loop":
         try:
