@@ -305,6 +305,14 @@
     width:100%;padding:12px;border-radius:14px;border:1.5px dashed #DCCFBD;color:#6B6157;
     font-size:12.5px;font-weight:700;background:transparent;margin-bottom:12px;
   }
+  .account-card{display:flex;align-items:center;gap:10px;background:var(--soft);border-radius:14px;padding:10px 12px}
+  .acc-avatar{width:38px;height:38px;border-radius:50%;background:#221D19;color:#fff;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .acc-info{min-width:0}
+  .acc-info b{display:block;font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .acc-info span{font-size:10.5px;color:var(--muted);font-weight:600}
+  .acc-note{font-size:10.5px;color:#A79C90;line-height:1.45;margin-top:7px}
+  .settings-actions{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+  .settings-actions .btn-ghost{margin:0;display:flex;align-items:center;justify-content:center;gap:7px}
   .toast{
     position:fixed;left:50%;bottom:110px;transform:translate(-50%,16px);
     background:#221D19;color:#fff;font-size:12.5px;font-weight:700;
@@ -327,7 +335,7 @@
     <div>
       <div class="hello-title">Привет, <span id="userName">друг</span></div>
       <div class="hello-sub">Твои смены и доход</div>
-      <div class="sync-badge hidden" id="syncBadge">Только на устройстве</div>
+      <div class="sync-badge" id="syncBadge" data-st="ok">Данные на этом устройстве</div>
     </div>
     <div class="top-actions">
       <button class="icon-btn" id="btnSettings" aria-label="Настройки">
@@ -519,11 +527,47 @@
     <button class="btn-ghost" id="btnAddType">+ Добавить тип смены</button>
   </div>
 
+  <div class="settings-group" id="accountGroup">
+    <label>Аккаунт Telegram</label>
+    <div class="account-card">
+      <div class="acc-avatar" id="accAvatar">?</div>
+      <div class="acc-info">
+        <b id="accName">—</b>
+        <span id="accId">Загружается…</span>
+      </div>
+    </div>
+    <div class="acc-note">Данные хранятся на этом устройстве и привязаны к аккаунту. У разных аккаунтов — разные данные.</div>
+  </div>
+
   <button class="btn-primary" id="settingsDone">Готово</button>
+  <div class="settings-actions">
+    <button class="btn-ghost" id="btnExport">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+      Сохранить копию данных
+    </button>
+    <button class="btn-ghost" id="btnImport">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 8l5-5 5 5"/><path d="M12 3v12"/></svg>
+      Восстановить из копии
+    </button>
+    <input type="file" id="importFile" accept="application/json,.json" class="hidden">
+  </div>
   <button class="btn-danger" id="btnReset" style="margin-top:10px">Сбросить все данные</button>
 </div>
 
 <div class="toast" id="toast">Смена сохранена</div>
+
+<!-- ================= CONFIRM SHEET ================= -->
+<div class="sheet" id="confirmSheet" style="z-index:80">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head">
+    <div>
+      <div class="sheet-title" id="confirmTitle">Удалить?</div>
+      <div class="sheet-sub" id="confirmText">Это действие нельзя отменить.</div>
+    </div>
+  </div>
+  <button class="btn-danger" id="confirmYes" style="padding:15px;font-size:14px">Удалить</button>
+  <button class="btn-ghost" id="confirmNo" style="margin:8px 0 0;border-style:solid">Отмена</button>
+</div>
 
 <!-- ================= WELCOME SHEET ================= -->
 <div class="sheet" id="welcomeSheet" style="z-index:70">
@@ -612,7 +656,10 @@
      - offline-first: localStorage is read instantly, cloud merges later
      ================================================================== */
   var tgApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
-  var cloud  = (tgApp && tgApp.CloudStorage && tgApp.isVersionAtLeast && tgApp.isVersionAtLeast('6.9')) ? tgApp.CloudStorage : null;
+  /* CloudStorage отключён: в текущих клиентах Telegram он шарится между
+     аккаунтами одного устройства. Данные храним локально по аккаунту
+     + бэкап в файл (экспорт/импорт). */
+  var cloud = null;
 
   if(tgApp){
     try{ tgApp.ready(); tgApp.expand(); }catch(e){}
@@ -633,7 +680,16 @@
     }catch(e){}
   }
 
-  var KEY = 'shift-app-v2';
+  /* Аккаунт Telegram: данные привязаны к нему, а не к устройству.
+     Telegram CloudStorage оказался привязан к устройству — используем
+     локальный ключ с id аккаунта: разные аккаунты = разные данные. */
+  var TG_USER_ID = 0;
+  try{
+    TG_USER_ID = (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user && tgApp.initDataUnsafe.user.id) || 0;
+  }catch(e){ TG_USER_ID = 0; }
+  var ACCOUNT = TG_USER_ID ? String(TG_USER_ID) : 'guest';
+  var KEY = 'shift-app-v3:' + ACCOUNT;   // v3 — старые общие данные больше не читаем
+  var LEGACY_KEY = 'shift-app-v2';
   var memStore = null;
 
   function readLocal(){
@@ -648,68 +704,13 @@
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
   }
 
-  /* ---- CloudStorage with chunking ---- */
-  var CHUNK = 3500;          // safe margin under the 4096 limit
-  var cloudTimer = null;
-  var cloudState = 'idle';   // idle | syncing | synced | local
-
-  function cSet(k, v){ return new Promise(function(res){ try{ cloud.setItem(k, v, function(err){ res(!err); }); }catch(e){ res(false); } }); }
-  function cRemove(k){ return new Promise(function(res){ try{ cloud.removeItem(k, function(err){ res(!err); }); }catch(e){ res(false); } }); }
-  function cGet(k){ return new Promise(function(res){ try{ cloud.getItem(k, function(err, val){ res(err ? null : val); }); }catch(e){ res(null); } }); }
-  function cGetMany(keys){ return new Promise(function(res){ try{ cloud.getItems(keys, function(err, vals){ res(err ? {} : (vals||{})); }); }catch(e){ res({}); } }); }
-
-  function cloudSave(){
-    if(!cloud) return Promise.resolve(false);
-    var json = JSON.stringify(state);
-    var chunks = [];
-    for(var i = 0; i < json.length; i += CHUNK) chunks.push(json.slice(i, i + CHUNK));
-    var meta = JSON.stringify({ n: chunks.length, updated: state.updated || Date.now() });
-    cloudState = 'syncing';
-    return cGet('meta').then(function(oldRaw){
-      var oldN = 0;
-      try{ oldN = JSON.parse(oldRaw).n || 0; }catch(e){}
-      var ops = [cSet('meta', meta)];
-      chunks.forEach(function(c, idx){ ops.push(cSet('s' + idx, c)); });
-      for(var j = chunks.length; j < oldN; j++) ops.push(cRemove('s' + j));
-      return Promise.all(ops);
-    }).then(function(results){
-      var ok = results.every(Boolean);
-      cloudState = ok ? 'synced' : 'local';
-      updateSyncBadge();
-      return ok;
-    });
-  }
-
-  function cloudLoad(){
-    if(!cloud) return Promise.resolve(null);
-    return cGet('meta').then(function(raw){
-      if(!raw) return null;
-      var meta = JSON.parse(raw);
-      var keys = [];
-      for(var i = 0; i < (meta.n || 0); i++) keys.push('s' + i);
-      if(!keys.length) return null;
-      return cGetMany(keys).then(function(vals){
-        var json = keys.map(function(k){ return vals[k] || ''; }).join('');
-        try{
-          var st = JSON.parse(json);
-          st.updated = meta.updated;
-          return st;
-        }catch(e){ return null; }
-      });
-    }).catch(function(){ return null; });
-  }
-
-  function scheduleCloudSave(){
-    if(!cloud) return;
-    clearTimeout(cloudTimer);
-    cloudTimer = setTimeout(function(){ cloudSave(); }, 700);
-  }
+  /* CloudStorage удалён: он был привязан к устройству, а не к аккаунту. */
 
   /* ---------- persist (local always, cloud when available) ---------- */
   function persist(){
     state.updated = Date.now();
     writeLocal();
-    scheduleCloudSave();
+    updateSyncBadge();
   }
 
   /* ---------- fresh start (no demo data) ---------- */
@@ -1073,6 +1074,28 @@
   var settingsSheet = $('#settingsSheet');
   var toastTimer = null;
 
+  /* ---------- custom confirm (window.confirm не работает в TG WebView на iOS) ---------- */
+  var confirmSheet = document.getElementById('confirmSheet');
+  var confirmResolve = null;
+
+  function askConfirm(title, text, yesLabel){
+    document.getElementById('confirmTitle').textContent = title;
+    document.getElementById('confirmText').textContent = text;
+    document.getElementById('confirmYes').textContent = yesLabel || 'Удалить';
+    backdrop.classList.add('show');
+    confirmSheet.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    return new Promise(function(resolve){ confirmResolve = resolve; });
+  }
+  function closeConfirm(result){
+    confirmSheet.classList.remove('open');
+    backdrop.classList.remove('show');
+    document.body.style.overflow = '';
+    if(confirmResolve){ confirmResolve(result); confirmResolve = null; }
+  }
+  document.getElementById('confirmYes').addEventListener('click', function(){ hap('light'); closeConfirm(true); });
+  document.getElementById('confirmNo').addEventListener('click', function(){ closeConfirm(false); });
+
   function showToast(text){
     var el = $('#toast');
     el.textContent = text;
@@ -1091,7 +1114,10 @@
     settingsSheet.classList.remove('open');
     document.body.style.overflow = '';
   }
-  backdrop.addEventListener('click', closeLayers);
+  backdrop.addEventListener('click', function(){
+    if(confirmSheet.classList.contains('open')){ closeConfirm(false); return; }
+    closeLayers();
+  });
   $('#sheetClose').addEventListener('click', closeLayers);
   $('#settingsClose').addEventListener('click', closeLayers);
   $('#settingsDone').addEventListener('click', closeLayers);
@@ -1199,14 +1225,15 @@
 
   $('#btnDelete').addEventListener('click', function(){
     if(!sheetKey || !state.shifts[sheetKey]) return;
-    var sure = window.confirm('Удалить смену за этот день?');
-    if(!sure) return;
-    delete state.shifts[sheetKey];
-    persist();
-    hap('err');
-    closeLayers();
-    renderAll();
-    showToast('Смена удалена');
+    askConfirm('Удалить смену?', 'Запись за этот день будет удалена насовсем.', 'Удалить смену').then(function(ok){
+      if(!ok) return;
+      delete state.shifts[sheetKey];
+      persist();
+      hap('err');
+      closeLayers();
+      renderAll();
+      showToast('Смена удалена');
+    });
   });
 
   /* ---------- FAB ---------- */
@@ -1244,7 +1271,86 @@
     });
   }
 
+  function renderAccountCard(){
+    var user = null;
+    try{ user = (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user) || null; }catch(e){}
+    var nm = (user && [user.first_name, user.last_name].filter(Boolean).join(' ')) || state.userName || 'Гость';
+    var av = document.getElementById('accAvatar');
+    var nme = document.getElementById('accName');
+    var idd = document.getElementById('accId');
+    if(av) av.textContent = (nm[0] || '?').toUpperCase();
+    if(nme) nme.textContent = nm;
+    if(idd){
+      if(user && user.id){
+        idd.textContent = 'ID ' + user.id + (user.username ? ' · @' + user.username : '');
+      } else {
+        idd.textContent = 'Открыто вне Telegram — данные только на этом устройстве';
+      }
+    }
+  }
+
+  /* ---------- export / import (бэкап без облака) ---------- */
+  function exportData(){
+    var payload = {
+      app: 'smena',
+      version: 3,
+      account: ACCOUNT,
+      exportedAt: new Date().toISOString(),
+      state: state
+    };
+    var json = JSON.stringify(payload, null, 2);
+    var fname = 'smena-backup-' + new Date().toISOString().slice(0,10) + '.json';
+    try{
+      var blob = new Blob([json], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 1000);
+      hap('ok');
+      showToast('Копия сохранена в загрузки');
+    }catch(e){
+      // запасной путь: показать текст для копирования
+      askConfirm('Скопируйте данные', 'Автосохранение недоступно. Скопируйте текст из поля ниже.', 'Понятно');
+      var box = document.createElement('textarea');
+      box.value = json; box.style.cssText = 'width:100%;height:160px;margin-top:10px;border-radius:12px;border:1px solid #EAE0D2;padding:10px;font-size:11px';
+      confirmSheet.insertBefore(box, document.getElementById('confirmYes'));
+      box.select();
+    }
+  }
+
+  function importData(file){
+    var reader = new FileReader();
+    reader.onload = function(){
+      try{
+        var payload = JSON.parse(reader.result);
+        var incoming = payload && (payload.state || payload);
+        if(!incoming || !incoming.shifts || !incoming.types) throw new Error('bad file');
+        askConfirm('Восстановить данные?', 'Текущие смены будут заменены данными из файла.', 'Восстановить').then(function(ok){
+          if(!ok) return;
+          state = {
+            userName: incoming.userName || '',
+            types: incoming.types,
+            shifts: incoming.shifts,
+            selected: keyOf(today.getFullYear(), today.getMonth(), today.getDate()),
+            month: { y: today.getFullYear(), m: today.getMonth() },
+            updated: Date.now()
+          };
+          writeLocal();
+          renderAll();
+          closeLayers();
+          hap('ok');
+          showToast('Данные восстановлены · ' + Object.keys(state.shifts).length + ' смен');
+        });
+      }catch(e){
+        showToast('Не удалось прочитать файл');
+      }
+    };
+    reader.readAsText(file);
+  }
+
   function openSettings(){
+    renderAccountCard();
     $('#fName').value = state.userName || '';
     var ph = '';
     try{ ph = (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user && tgApp.initDataUnsafe.user.first_name) || ''; }catch(e){}
@@ -1273,18 +1379,28 @@
   });
 
   /* ---------- reset all data ---------- */
+  document.getElementById('btnExport').addEventListener('click', exportData);
+  document.getElementById('btnImport').addEventListener('click', function(){
+    document.getElementById('importFile').click();
+  });
+  document.getElementById('importFile').addEventListener('change', function(ev){
+    var f = ev.target.files && ev.target.files[0];
+    if(f) importData(f);
+    ev.target.value = '';
+  });
+
   document.getElementById('btnReset').addEventListener('click', function(){
-    var sure = window.confirm('Удалить все смены и настройки? Это действие нельзя отменить.');
-    if(!sure) return;
-    state = freshState();
-    state.updated = Date.now();
-    writeLocal();
-    if(cloud) cloudSave();
-    hap('err');
-    closeLayers();
-    renderAll();
-    try{ localStorage.removeItem(WELCOME_KEY); }catch(e){}
-    showToast('Все данные удалены');
+    askConfirm('Сбросить все данные?', 'Все смены, типы смен и ставки будут удалены. Это действие нельзя отменить.', 'Да, удалить всё').then(function(ok){
+      if(!ok) return;
+      state = freshState();
+      state.updated = Date.now();
+      writeLocal();
+      hap('err');
+      closeLayers();
+      renderAll();
+      try{ localStorage.removeItem(WELCOME_KEY); }catch(e){}
+      showToast('Все данные удалены');
+    });
   });
 
   /* ---------- global render ---------- */
@@ -1310,71 +1426,24 @@
   function updateSyncBadge(){
     var el = document.getElementById('syncBadge');
     if(!el) return;
-    if(!cloud){ el.classList.add('hidden'); return; }
-    el.classList.remove('hidden');
-    if(cloudState === 'syncing'){ el.textContent = 'Синхронизация…'; el.dataset.st = 'warn'; }
-    else if(cloudState === 'synced'){ el.textContent = 'Сохранено в Telegram'; el.dataset.st = 'ok'; }
-    else { el.textContent = 'Только на устройстве'; el.dataset.st = 'muted'; }
+    var n = Object.keys(state.shifts || {}).length;
+    el.textContent = n > 0 ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен')) : 'Данные на этом устройстве';
+    el.dataset.st = 'ok';
   }
 
-  function mergeFromCloud(cloudStateObj){
-    if(!cloudStateObj || !cloudStateObj.shifts) return false;
-    var localUpdated = state.updated || 0;
-    var remoteUpdated = cloudStateObj.updated || 0;
-    // local is demo/fresh (updated===0) → cloud always wins
-    var localIsSeeded = (localUpdated === 0);
-    if(!localIsSeeded && remoteUpdated <= localUpdated) return false;
-
-    // remote is newer: adopt it, but never lose local shifts that cloud lacks
-    var merged = Object.assign({}, cloudStateObj.shifts);
-    Object.keys(state.shifts).forEach(function(k){
-      if(!merged[k]) merged[k] = state.shifts[k];
-    });
-    // keep the freshest type list / name (prefer remote when newer)
-    state = {
-      userName: cloudStateObj.userName || state.userName,
-      types: (cloudStateObj.types && cloudStateObj.types.length) ? cloudStateObj.types : state.types,
-      shifts: merged,
-      selected: state.selected,
-      month: state.month,
-      updated: remoteUpdated || Date.now()
-    };
-    writeLocal();
-    renderAll();
-    return true;
-  }
 
   var shareBtn = document.getElementById('btnShare');
   if(shareBtn) shareBtn.addEventListener('click', function(){ hap('light'); shareSummary(); });
 
-  if(cloud){
-    cloudState = 'syncing';
-    updateSyncBadge();
-    cloudLoad().then(function(remote){
-      if(remote){
-        mergeFromCloud(remote);
-        cloudState = 'synced';
-      } else if(!isFirstRun){
-        cloudSave();       // returning user with local data → back it up
-      } else {
-        cloudState = 'synced';   // demo mode: nothing to sync yet
-      }
-      updateSyncBadge();
-    }).catch(function(){
-      cloudState = 'local';
-      updateSyncBadge();
-    });
-  }
+  updateSyncBadge();
 
   /* ---------- first-run welcome ---------- */
-  var WELCOME_KEY = 'sm-welcome-v1';
+  var WELCOME_KEY = 'sm-welcome-v1:' + ACCOUNT;
   var welcomeSheet = document.getElementById('welcomeSheet');
   var backdropEl = document.getElementById('backdrop');
 
   function openWelcome(){
-    document.getElementById('welcomeSyncText').textContent = cloud
-      ? 'Сохраняются в Telegram — открывай с любого устройства'
-      : 'Сохраняются на этом устройстве';
+    document.getElementById('welcomeSyncText').textContent = 'Сохраняются на этом устройстве · бэкап в настройках';
     backdropEl.classList.add('show');
     welcomeSheet.classList.add('open');
   }
