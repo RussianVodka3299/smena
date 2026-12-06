@@ -1404,7 +1404,8 @@
       '· доп.: ' + fmt(t.extra) + '\n' +
       'Часов: ' + fmtHours(t.hours) + ' · смен: ' + t.count + '\n' +
       'Касса: ' + fmt(t.cash) + ' (оборот)';
-    var tgShare = 'https://t.me/share/url?url=' + encodeURIComponent('https://t.me') + '&text=' + encodeURIComponent(text.replace(/\[\/?b\]/g, ''));
+    var botName = 'RaveSmenaBot';
+    var tgShare = 'https://t.me/share/url?url=' + encodeURIComponent('https://t.me/' + botName) + '&text=' + encodeURIComponent(text.replace(/\[\/?b\]/g, ''));
     if(tgApp && tgApp.openTelegramLink){
       try{ tgApp.openTelegramLink(tgShare); return; }catch(e){}
     }
