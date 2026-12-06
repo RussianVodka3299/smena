@@ -1686,18 +1686,37 @@
     var el = document.getElementById('syncBadge');
     if(!el) return;
     var n = Object.keys(state.shifts || {}).length;
-    var base = n > 0
-      ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен'))
-      : 'Данные на этом устройстве';
+    var has = n > 0;
+
     if(!serverReady()){
-      el.textContent = base;
+      // вне Telegram: только устройство
+      el.textContent = has
+        ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен'))
+        : 'Данные на этом устройстве';
       el.dataset.st = 'ok';
       return;
     }
+
     if(syncStatus === 'syncing'){ el.textContent = 'Синхронизация…'; el.dataset.st = 'sync'; }
-    else if(syncStatus === 'error'){ el.textContent = base + ' · в облаке старая'; el.dataset.st = 'warn'; }
-    else if(syncStatus === 'ok'){ el.textContent = base + ' · в облаке'; el.dataset.st = 'ok'; }
-    else { el.textContent = base; el.dataset.st = 'ok'; }
+    else if(syncStatus === 'error'){
+      // сеть недоступна — честно говорим, что копия в облаке может быть старой
+      el.textContent = has
+        ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен') + ' · облако недоступно')
+        : 'Облако недоступно';
+      el.dataset.st = 'warn';
+    }
+    else if(syncStatus === 'ok'){
+      el.textContent = has
+        ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен') + ' · в облаке')
+        : 'Синхронизировано · пока пусто';
+      el.dataset.st = 'ok';
+    }
+    else {
+      el.textContent = has
+        ? ('Сохранено · ' + n + ' ' + plural(n, 'смена', 'смены', 'смен') + ' · в облаке')
+        : 'Данные на этом устройстве';
+      el.dataset.st = 'ok';
+    }
   }
 
 
