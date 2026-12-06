@@ -357,7 +357,7 @@
       <div class="mc-split">
         <div><div class="mc-k">Ставка</div><div class="mc-v" id="mcBase">0 ₽</div></div>
         <div><div class="mc-k">Чаевые</div><div class="mc-v" id="mcTips">0 ₽</div></div>
-        <div><div class="mc-k">Доп.</div><div class="mc-v" id="mcExtra">0 ₽</div></div>
+        <div><div class="mc-k">Обслуживание</div><div class="mc-v" id="mcExtra">0 ₽</div></div>
       </div>
       <div class="mc-cash"><span>Касса за месяц · оборот, не входит в доход</span><b id="mcCash">0 ₽</b></div>
       <div class="mc-cash hidden" id="mcPlanRow" style="border-top:0;padding-top:2px;margin-top:2px"><span>Запланировано · будущие смены</span><b id="mcPlan">0 ₽</b></div>
@@ -394,7 +394,7 @@
       <div class="bt-rows">
         <div class="row"><span>Оплата часов</span><b id="stBase">0 ₽</b></div>
         <div class="row"><span>Чаевые</span><b id="stTips">0 ₽</b></div>
-        <div class="row"><span>Доп. заработок</span><b id="stExtra">0 ₽</b></div>
+        <div class="row"><span>Обслуживание</span><b id="stExtra">0 ₽</b></div>
         <div class="row"><span>Ещё придёт с будущих смен</span><b id="stPlan">0 ₽</b></div>
         <div class="row total"><span>Касса за месяц<br><small style="font-size:10px">оборот, не входит в доход</small></span><b id="stCash">0 ₽</b></div>
       </div>
@@ -422,7 +422,7 @@
     </button>
 
     <div class="note-card">
-      <b>Как считаем:</b> доход = часы × ставка + чаевые + доп. заработок.
+      <b>Как считаем:</b> доход = часы × ставка + чаевые + обслуживание.
       Касса — это выручка зала, она суммируется отдельно и не входит в доход.
     </div>
   </main>
@@ -477,9 +477,9 @@
       <input id="fTips" inputmode="numeric" placeholder="0" autocomplete="off">
     </div>
     <div class="field">
-      <label>Доп. заработок, ₽</label>
+      <label>Обслуживание, ₽</label>
       <input id="fExtra" inputmode="numeric" placeholder="0" autocomplete="off">
-      <div class="field-hint">% от кассы или бонус</div>
+      <div class="field-hint" id="extraHint">подтянем из беседы автоматически</div>
     </div>
   </div>
 
@@ -584,7 +584,7 @@
 
   <div class="welcome-list">
     <div class="wl-row"><span class="wl-ico" style="background:#FBE7DE">1</span><div><b>Задай свою ставку</b><span>в настройках ⚙ — ₽ в час. Потом можно добавить типы смен (день, вечер, банкет)</span></div></div>
-    <div class="wl-row"><span class="wl-ico" style="background:#E1F2EA">2</span><div><b>Ставь смены в календаре</b><span>тапни день: часы, чаевые, доп. заработок и касса</span></div></div>
+    <div class="wl-row"><span class="wl-ico" style="background:#E1F2EA">2</span><div><b>Ставь смены в календаре</b><span>тапни день: часы, чаевые, обслуживание и касса</span></div></div>
     <div class="wl-row"><span class="wl-ico" style="background:#ECE8FB">3</span><div><b>Смотри итоги</b><span>за смену и месяц — сколько заработал</span></div></div>
   </div>
 
@@ -708,6 +708,16 @@
      поднимутся из другого.                                                       */
 
   var SYNC_URL = 'https://smena-sync.smena-app.workers.dev';
+
+  /* ---------- обслуживание из беседы ----------
+     Бот пишет суммы в тот же Worker. Приложение читает СВОИ суммы
+     и подставляет их как «Обслуживание» в смену за тот день.
+     Если человек уже вписал сумму руками — его значение главнее,
+     но помечаем, сколько было в беседе, чтобы не задвоить.            */
+  var svcFromChat = 0;          // сумма из беседы за текущую открытую смену
+  var svcAutoFilled = false;    // поле заполнено автоматически (не человеком)
+  var svcByDate = {};           // 'YYYY-MM-DD' -> сумма из беседы
+  var svcLoaded = false;
   var IDB_NAME = 'smena-db';
   var IDB_STORE = 'kv';
   var idbCache = null;         // последнее прочитанное из IndexedDB
@@ -1359,12 +1369,27 @@
     var parts = [];
     if(h>0 && r>0) parts.push(fmtHours(h) + ' × ' + fmt(r));
     if(tips>0) parts.push(fmt(tips) + ' чаевые');
-    if(extra>0) parts.push(fmt(extra) + ' доп.');
+    if(extra>0) parts.push(fmt(extra) + (svcFromChat > 0 && extra === svcFromChat ? ' обслуживание (из беседы)' : ' обслуживание'));
     var f = $('#pvFormula');
     var txt = parts.length ? parts.join(' + ') : 'укажи часы и ставку';
     if(cash>0 && parts.length) txt += ' · касса ' + fmt(cash) + ' (не в доход)';
     f.textContent = txt;
     $('#pvSum').textContent = fmt(total);
+  }
+
+  function updateExtraHint(){
+    var h = document.getElementById('extraHint');
+    if(!h) return;
+    if(svcFromChat > 0 && svcAutoFilled){
+      h.textContent = 'из беседы: ' + fmt(svcFromChat) + ' — можно изменить';
+      h.style.color = 'var(--green)';
+    } else if(svcFromChat > 0){
+      h.textContent = 'в беседе за этот день: ' + fmt(svcFromChat) + ' — не задвоится';
+      h.style.color = 'var(--muted)';
+    } else {
+      h.textContent = 'подтянем из беседы автоматически';
+      h.style.color = '';
+    }
   }
 
   function openShiftSheet(k){
@@ -1381,6 +1406,9 @@
     $('#btnDelete').classList.toggle('hidden', !existing);
     $('#btnSave').textContent = existing ? 'Сохранить изменения' : 'Сохранить смену';
 
+    svcFromChat = svcForDay(k);
+    svcAutoFilled = false;
+
     if(existing){
       activeTypeId = existing.typeId;
       $('#fHours').value = existing.hours;
@@ -1393,13 +1421,26 @@
       $('#fHours').value = 8;
       $('#fRate').value = state.types[0].rate > 0 ? state.types[0].rate : '';
       $('#fTips').value = '';
-      $('#fExtra').value = '';
       $('#fCash').value = '';
+      // в беседе есть сумма за этот день — подставляем, человеку не надо помнить
+      if(svcFromChat > 0){
+        $('#fExtra').value = svcFromChat;
+        svcAutoFilled = true;
+      } else {
+        $('#fExtra').value = '';
+      }
     }
+    updateExtraHint();
     rebuildTypeChips();
     recalcPreview();
     openLayer(sheet);
   }
+
+  document.getElementById('fExtra').addEventListener('input', function(){
+    svcAutoFilled = false;      // человек правит сам — наша подстановка больше не главная
+    updateExtraHint();
+    recalcPreview();
+  });
 
   ['fHours','fRate','fTips','fExtra','fCash'].forEach(function(id){
     document.getElementById(id).addEventListener('input', recalcPreview);
@@ -1647,6 +1688,18 @@
       renderAll();
       updateSyncBadge();
 
+      // суммы обслуживания из беседы — отдельным запросом
+      loadServiceTotals(function(){
+        // если открыта форма смены — обновим подсказку
+        try{
+          if(document.getElementById('sheet') && document.getElementById('sheet').classList.contains('open')){
+            svcFromChat = svcForDay(sheetKey);
+            updateExtraHint();
+          }
+        }catch(e){}
+        try{ renderAll(); }catch(e){}
+      });
+
       // сервер: если там больше данных или они свежее — забираем
       serverFetch(function(remote, err){
         remote = normalizeState(remote);
@@ -1675,6 +1728,36 @@
   bootHydrate();
 
   /* ---------- sync badge + cloud merge ---------- */
+  /* ---------- загрузка сумм обслуживания ---------- */
+  function loadServiceTotals(cb){
+    if(!serverReady()){ svcLoaded = true; if(cb) cb(); return; }
+    try{
+      fetch(SYNC_URL + '/svc/mine', { headers: { 'X-Init-Data': initDataHeader() } })
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if(j && j.ok && Array.isArray(j.entries)){
+            var byDate = {};
+            for(var i = 0; i < j.entries.length; i++){
+              var e = j.entries[i];
+              if(!e.d) continue;
+              byDate[e.d] = (byDate[e.d] || 0) + (e.a || 0);
+            }
+            svcByDate = byDate;
+          }
+          svcLoaded = true;
+          if(cb) cb();
+        })
+        .catch(function(){ svcLoaded = true; if(cb) cb(); });
+    }catch(e){ svcLoaded = true; if(cb) cb(); }
+  }
+
+  /** Сумма обслуживания из беседы за конкретный день (ключ YYYY-M-D). */
+  function svcForDay(k){
+    var p = parseKey(k);
+    var iso = p.y + '-' + ('0' + (p.m + 1)).slice(-2) + '-' + ('0' + p.d).slice(-2);
+    return svcByDate[iso] || 0;
+  }
+
   /** Перерисовать всё после подмены состояния (например, подтянули с сервера). */
   function remountFromState(){
     try{ renderAll(); }catch(e){}
@@ -1772,7 +1855,7 @@
       'Доход: [b]' + fmt(t.income) + '[/b]\n' +
       '· часы × ставка: ' + fmt(t.base) + '\n' +
       '· чаевые: ' + fmt(t.tips) + '\n' +
-      '· доп.: ' + fmt(t.extra) + '\n' +
+      '· обслуживание: ' + fmt(t.extra) + '\n' +
       'Часов: ' + fmtHours(t.hours) + ' · смен: ' + t.count + '\n' +
       'Касса: ' + fmt(t.cash) + ' (оборот)';
     var botName = 'RaveSmenaBot';
