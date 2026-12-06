@@ -76,7 +76,11 @@ KEEP_DAYS = 200
 # --------------------------------------------------------------------------
 def http_json(url, payload=None, method=None, headers=None, timeout=30):
     data = None
-    hdrs = {"Accept": "application/json"}
+    # ВАЖНО: Cloudflare отклоняет запросы без внятного User-Agent
+    # (Error 1010: browser_signature_banned). Python-urllib по умолчанию
+    # под этот фильтр попадает — поэтому заголовок задаём явно.
+    hdrs = {"Accept": "application/json",
+            "User-Agent": "smena-bot/1.0 (+https://github.com/RussianVodka3299/smena)"}
     if headers:
         hdrs.update(headers)
     if payload is not None:
@@ -488,6 +492,59 @@ def svc_cloud(method, **payload):
     except Exception as e:
         print(f"svc_cloud {method} error: {e}", file=sys.stderr)
     return False
+
+
+def svc_restore_from_cloud(state, chat_id=None):
+    """Восстанавливаем записи обслуживания из облака.
+
+    Зачем: если состояние в репозитории потерялось (затёрлось, откатилось),
+    суммы остаются в Cloudflare — приложение их показывает. Без этого шага
+    бот «не знает» о них, и /месяц показывает не то, что приложение.
+    """
+    if not (SYNC_URL and SVC_SECRET):
+        return 0
+    try:
+        res = http_json(f"{SYNC_URL.rstrip('/')}/svc/dump", None,
+                        headers={"X-Bot-Secret": SVC_SECRET})
+    except Exception as e:
+        print(f"svc_restore: облако недоступно ({e})", flush=True)
+        return 0
+    if not res or not res.get("ok"):
+        print(f"svc_restore: плохой ответ {str(res)[:120]}", flush=True)
+        return 0
+
+    users = res.get("users") or {}
+    added = 0
+    for uid_s, entries in users.items():
+        try:
+            uid = int(uid_s)
+        except (TypeError, ValueError):
+            continue
+        for e in entries or []:
+            cid = e.get("c")
+            if not cid:
+                continue
+            if chat_id is not None and cid != chat_id:
+                continue
+            chat_rec = upsert_chat(state, cid)
+            exists = any(x.get("m") == e.get("m") and x.get("u") == uid
+                         for x in chat_rec["e"])
+            if exists:
+                continue
+            chat_rec["e"].append({
+                "m": e.get("m"),
+                "u": uid,
+                "n": e.get("n") or str(uid),
+                "a": e.get("a") or 0,
+                "d": e.get("d") or "",
+                "t": e.get("t") or 0,
+            })
+            added += 1
+    for chat_rec in state.get("svc", {}).values():
+        chat_rec["e"].sort(key=lambda x: x.get("t") or 0)
+    if added:
+        print(f"svc_restore: восстановлено записей из облака: {added}", flush=True)
+    return added
 
 
 def reaction_ok(message):
@@ -971,6 +1028,13 @@ def main():
         me = tg("getMe")
         if me and me.get("ok"):
             state["_bot_username"] = me["result"]["username"]
+
+    # подстраховка: если состояние в репозитории потеряло записи,
+    # подтягиваем их из облака (приложение и бот будут показывать одно и то же)
+    try:
+        svc_restore_from_cloud(state)
+    except Exception as e:
+        print(f"svc_restore error: {e}", flush=True)
 
     mode = os.environ.get("BOT_MODE", "once").strip().lower()
 
