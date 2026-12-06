@@ -527,8 +527,20 @@ def svc_restore_from_cloud(state, chat_id=None):
             if chat_id is not None and cid != chat_id:
                 continue
             chat_rec = upsert_chat(state, cid)
-            exists = any(x.get("m") == e.get("m") and x.get("u") == uid
-                         for x in chat_rec["e"])
+            m = e.get("m")
+            amount = e.get("a") or 0
+            date = e.get("d") or ""
+            # дубль ищем по msg_id (надёжно), а если его нет — по сумме+дате+автору
+            if m is not None:
+                exists = any(
+                    (x.get("m") == m and x.get("u") == uid) or
+                    (x.get("m") is None and x.get("u") == uid
+                     and (x.get("a") or 0) == amount and (x.get("d") or "") == date)
+                    for x in chat_rec["e"])
+            else:
+                exists = any(x.get("u") == uid and (x.get("a") or 0) == amount
+                             and (x.get("d") or "") == date
+                             for x in chat_rec["e"])
             if exists:
                 continue
             chat_rec["e"].append({
