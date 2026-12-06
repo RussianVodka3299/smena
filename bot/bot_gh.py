@@ -38,7 +38,7 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "https://example.com/")
 GH_PAT = os.environ.get("GH_PAT", "")
 GIST_ID = os.environ.get("REMINDER_GIST_ID", "")
-DEFAULT_TZ = os.environ.get("DEFAULT_TZ", "Europe/Moscow")
+DEFAULT_TZ = os.environ.get("DEFAULT_TZ", "Europe/Samara")
 USE_GIST = bool(GH_PAT and GIST_ID)
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 
@@ -148,7 +148,7 @@ def handle_message(msg, state):
     username = (user.get("username") or "").lower()
 
     # бот знает свой username из getMe (кладём при старте)
-    bot_username = state.get("_bot_username") or "bot"
+    bot_username = state.get("_bot_username") or "RaveSmenaBot"
 
     if text.startswith("/start"):
         tg("sendMessage", chat_id=chat_id, text=WELCOME, parse_mode="HTML",
