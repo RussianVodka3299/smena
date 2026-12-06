@@ -663,6 +663,11 @@
 
   if(tgApp){
     try{ tgApp.ready(); tgApp.expand(); }catch(e){}
+    try{
+      tgApp.BackButton && tgApp.BackButton.onClick && tgApp.BackButton.onClick(function(){
+        try{ window.closeAllOverlays(); }catch(e){}
+      });
+    }catch(e){}
     try{ tgApp.setHeaderColor('#F4EFE8'); tgApp.setBackgroundColor('#F4EFE8'); }catch(e){}
     try{ if(tgApp.MainButton && tgApp.MainButton.hide) tgApp.MainButton.hide(); }catch(e){}
     try{
@@ -1452,6 +1457,15 @@
     backdropEl.classList.remove('show');
     try{ localStorage.setItem(WELCOME_KEY, '1'); }catch(e){}
   }
+  /* единая точка: сбросить любые наложения (в т.ч. после смены аккаунта) */
+  window.closeAllOverlays = function(){
+    ['welcomeSheet','sheet','settingsSheet','confirmSheet'].forEach(function(id){
+      var el = document.getElementById(id);
+      if(el) el.classList.remove('open');
+    });
+    backdropEl.classList.remove('show');
+    document.body.style.overflow = '';
+  };
   var welcomeCloseBtn = document.getElementById('welcomeClose');
   var welcomeStartBtn = document.getElementById('welcomeStart');
   if(welcomeCloseBtn) welcomeCloseBtn.addEventListener('click', closeWelcome);
@@ -1462,6 +1476,7 @@
     if(welcomeSheet.classList.contains('open')) closeWelcome();
   });
 
+  window.closeAllOverlays();
   var seenWelcome = false;
   try{ seenWelcome = localStorage.getItem(WELCOME_KEY) === '1'; }catch(e){}
   if(!seenWelcome) setTimeout(openWelcome, 500);
