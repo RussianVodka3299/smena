@@ -1,0 +1,43 @@
+# Сторож: проверяет, жив ли «живой» бот, и поднимает его, если упал.
+#
+# GitHub отменяет длинные job'ы иной раз без предупреждения.
+# Этот workflow каждые 20 минут смотрит: если ни один live-job не выполняется —
+# запускает новый. Итог: бот практически всегда на связи, без VPS и без карты.
+name: Bot keeper
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write         # чтобы запускать workflow бота
+  contents: read
+
+jobs:
+  ensure-live:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Поднять бота, если не работает
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          # есть ли уже запущенный live-job?
+          running=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$REPO/actions/workflows/bot.yml/runs?per_page=10" \
+            | jq '[.workflow_runs[] | select(.status == "in_progress" or .status == "queued")] | length')
+
+          echo "активных запусков бота: $running"
+          if [ "$running" -gt 0 ]; then
+            echo "бот уже работает — ничего не делаю"
+            exit 0
+          fi
+
+          echo "бот не работает — запускаю"
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/actions/workflows/bot.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"mode":"live"}}'
+          echo "запущено"
