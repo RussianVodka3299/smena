@@ -308,13 +308,16 @@ def save_state(state, merge=True):
             print("Не удалось сохранить state в gist", file=sys.stderr)
         return
 
-    old = _read_local(STATE_PATH)
-    if old:
-        try:
-            with open(STATE_PREV_PATH, "w", encoding="utf-8") as f:
-                f.write(old)
-        except OSError as e:
-            print(f"не удалось сохранить резерв: {e}", file=sys.stderr)
+    # резервную копию пишем только при разовых запусках:
+    # в live-режиме лишний файл мешает git-операциям
+    if MERGE_ON_SAVE:
+        old = _read_local(STATE_PATH)
+        if old:
+            try:
+                with open(STATE_PREV_PATH, "w", encoding="utf-8") as f:
+                    f.write(old)
+            except OSError as e:
+                print(f"не удалось сохранить резерв: {e}", file=sys.stderr)
     with open(STATE_PATH, "w", encoding="utf-8") as f:
         f.write(content)
 
@@ -874,6 +877,9 @@ def git_commit_state():
     try:
         st = subprocess.run(["git", "status", "--porcelain", "bot/state.json"],
                             capture_output=True, text=True, timeout=30)
+        if st.returncode != 0:
+            print(f"git status failed: {(st.stderr or '')[:150]}", flush=True)
+            return
         if not st.stdout.strip():
             return
         subprocess.run(["git", "config", "user.name", "smena-bot"], timeout=15)
@@ -881,16 +887,28 @@ def git_commit_state():
         subprocess.run(["git", "add", "bot/state.json"], timeout=15)
         subprocess.run(["git", "commit", "-m", "bot: state update [skip ci]"],
                        capture_output=True, timeout=30)
-        # если кто-то успел запушить — подтягиваем и повторяем
-        for attempt in range(3):
-            push = subprocess.run(["git", "push"], capture_output=True, text=True, timeout=60)
+        # Пробуем запушить. Если удалённая ветка ушла вперёд — подтягиваем
+        # ТОЛЬКО наш файл, без rebase всей ветки (rebase зацикливался).
+        for attempt in range(4):
+            push = subprocess.run(["git", "push"], capture_output=True, text=True, timeout=90)
             if push.returncode == 0:
+                print(f"git: закоммичено (попытка {attempt+1})", flush=True)
                 return
-            subprocess.run(["git", "pull", "--rebase", "--autostash"],
+            err = (push.stderr or push.stdout or "").strip()[:160]
+            print(f"git push {attempt+1}: {err}", flush=True)
+            # подтягиваем актуальную версию файла, затем заново коммитим
+            subprocess.run(["git", "fetch", "origin", "main"],
                            capture_output=True, timeout=60)
-        print("git push не удался после 3 попыток", file=sys.stderr)
+            co = subprocess.run(["git", "checkout", "origin/main", "--", "bot/state.json"],
+                                capture_output=True, timeout=30)
+            if co.returncode != 0:
+                break
+            subprocess.run(["git", "add", "bot/state.json"], timeout=20)
+            subprocess.run(["git", "commit", "-m", "bot: state update [skip ci]"],
+                           capture_output=True, timeout=30)
+        print("git: push не удался после 4 попыток", flush=True)
     except Exception as e:
-        print(f"git commit failed: {e}", file=sys.stderr)
+        print(f"git commit failed: {e}", flush=True)
 
 
 def run_forever(state, max_minutes=330):
@@ -918,6 +936,8 @@ def run_forever(state, max_minutes=330):
             if got:
                 last_saved = save_if_changed(state, last_saved)
                 print(f"обработано апдейтов: {got}, offset -> {state.get('offset')}", flush=True)
+                # сохраняем на диск НЕМЕДЛЕННО, иначе при убийстве job данные теряются
+                git_commit_state()
             else:
                 print(f"[{datetime.now(tz=ZoneInfo('UTC')).strftime('%H:%M:%S')}] пусто", flush=True)
         except Exception as e:
