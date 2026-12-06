@@ -47,6 +47,8 @@ jobs:
           WEBAPP_URL: ${{ vars.WEBAPP_URL }}
           DEFAULT_TZ: Europe/Samara
           SERVICE_KEY: ${{ secrets.SERVICE_KEY }}
+          SYNC_URL: ${{ vars.SYNC_URL }}
+          SVC_SECRET: ${{ secrets.SVC_SECRET }}
           BOT_MODE: loop
           BOT_MAX_MINUTES: "330"
         run: python bot/bot_gh.py
@@ -81,6 +83,8 @@ jobs:
           WEBAPP_URL: ${{ vars.WEBAPP_URL }}
           DEFAULT_TZ: Europe/Samara
           SERVICE_KEY: ${{ secrets.SERVICE_KEY }}
+          SYNC_URL: ${{ vars.SYNC_URL }}
+          SVC_SECRET: ${{ secrets.SVC_SECRET }}
           BOT_MODE: once
         run: python bot/bot_gh.py
 
