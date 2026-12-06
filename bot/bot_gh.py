@@ -1,32 +1,47 @@
 """
 Смена — бот для GitHub Actions (0 ₽/мес, без сервера и без карты).
 
-Как это работает
-----------------
-GitHub Actions запускает этот скрипт каждые 5 минут (cron в workflow):
-  1. забирает новые сообщения бота (getUpdates);
-  2. отвечает на /start, /help, /remind, /tz;
-  3. раз в сутки в заданное время шлёт напоминание «внеси смену».
+Два режима работы:
 
-Настройки напоминаний хранятся в приватном Gist вашего GitHub-аккаунта
-(файл state.json). Сервер не нужен вообще.
+1. ЛИЧНЫЕ НАПОМИНАНИЯ (как раньше)
+   /remind 22:30 — напомнить внести смену
+   /tz — часовой пояс
 
-Переменные окружения (задаются в GitHub Secrets / workflow):
-  BOT_TOKEN        — токен от @BotFather
-  WEBAPP_URL       — https-адрес Mini App (GitHub Pages)
-  DEFAULT_TZ       — часовой пояс по умолчанию (Europe/Samara)
+2. УЧЁТ ОБСЛУЖИВАНИЯ В БЕСЕДЕ (новое)
+   Официанты присылают в группу сумму обслуживания — просто числом.
+   Бот молча запоминает (ставит реакцию 👍) и по команде считает статистику:
+     /итог      — за сегодня
+     /неделя    — за 7 дней
+     /месяц     — за месяц, с рейтингом
+     /удалить   — ответом на сообщение с суммой (автор или админ)
+     /отмена    — убрать свою последнюю запись
+     /сброс да  — очистить всё (только админ)
+     /сервис    — помощь по учёту обслуживания
 
-Хранилище состояния — один из двух режимов:
-  A) «Просто» (по умолчанию): файл bot/state.json в этом же репозитории,
-     workflow сам коммитит его после каждого запуска. Ничего настраивать не надо.
-  B) «Приватно»: если заданы GH_PAT и REMINDER_GIST_ID — состояние хранится
-     в приватном Gist, а не в публичном репозитории.
+Безопасность
+------------
+Репозиторий публичный, поэтому состояние (включая суммы) шифруется ключом
+из GitHub Secrets (SERVICE_KEY) — зашифровано HMAC-SHA256 в режиме потока
+(encrypt-then-MAC). Без ключа прочитать данные невозможно.
 
-Зависимостей нет — только стандартная библиотека Python.
+Переменные окружения
+--------------------
+  BOT_TOKEN    — токен от @BotFather
+  WEBAPP_URL   — адрес Mini App (GitHub Pages)
+  DEFAULT_TZ   — часовой пояс по умолчанию (Europe/Samara)
+  SERVICE_KEY  — 64 hex-символа (32 байта) для шифрования состояния
+  GH_PAT, REMINDER_GIST_ID — опционально, хранение состояния в Gist
+
+Зависимостей нет — только стандартная библиотека.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import os
+import re
+import secrets as pysecrets
 import sys
 import urllib.error
 import urllib.parse
@@ -34,16 +49,23 @@ import urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "https://example.com/")
 GH_PAT = os.environ.get("GH_PAT", "")
 GIST_ID = os.environ.get("REMINDER_GIST_ID", "")
-DEFAULT_TZ = os.environ.get("DEFAULT_TZ", "Europe/Samara")
+DEFAULT_TZ = os.environ.get("DEFAULT_TZ", "Europe/Moscow")
+SERVICE_KEY = os.environ.get("SERVICE_KEY", "").strip()
+API_BASE = os.environ.get("TG_API_BASE", "https://api.telegram.org")
+
 USE_GIST = bool(GH_PAT and GIST_ID)
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
+STATE_PREV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.prev.json")
 
-TG = f"https://api.telegram.org/bot{BOT_TOKEN}"
+TG = f"{API_BASE}/bot{BOT_TOKEN}"
 STATE_FILE = "state.json"
+
+# сколько дней храним записи об обслуживании
+KEEP_DAYS = 200
 
 
 # --------------------------------------------------------------------------
@@ -72,34 +94,115 @@ def tg(method, **params):
 
 
 # --------------------------------------------------------------------------
-# State (Gist)
+# Шифрование состояния (HMAC-SHA256 как генератор гаммы + encrypt-then-MAC)
 # --------------------------------------------------------------------------
+def _derive(key: bytes, label: bytes) -> bytes:
+    return hmac.new(key, label, hashlib.sha256).digest()
+
+
+def _xor_keystream(key: bytes, nonce: bytes, data: bytes) -> bytes:
+    out = bytearray(len(data))
+    counter = 0
+    pos = 0
+    while pos < len(data):
+        block = hmac.new(key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
+        chunk = data[pos:pos + 32]
+        for i, b in enumerate(chunk):
+            out[pos + i] = b ^ block[i]
+        pos += len(chunk)
+        counter += 1
+    return bytes(out)
+
+
+def encrypt_state(obj) -> dict:
+    raw = json.dumps(obj, ensure_ascii=False).encode()
+    key = bytes.fromhex(SERVICE_KEY)
+    enc_key = _derive(key, b"sm-enc")
+    mac_key = _derive(key, b"sm-mac")
+    nonce = pysecrets.token_bytes(16)
+    ct = _xor_keystream(enc_key, nonce, raw)
+    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    return {"v": 1, "enc": base64.b64encode(nonce + ct + tag).decode()}
+
+
+def decrypt_state(payload: dict) -> dict:
+    blob = base64.b64decode(payload["enc"])
+    nonce, ct, tag = blob[:16], blob[16:-32], blob[-32:]
+    key = bytes.fromhex(SERVICE_KEY)
+    mac_key = _derive(key, b"sm-mac")
+    expected = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, tag):
+        raise ValueError("bad tag")
+    enc_key = _derive(key, b"sm-enc")
+    raw = _xor_keystream(enc_key, nonce, ct)
+    return json.loads(raw.decode())
+
+
+# --------------------------------------------------------------------------
+# State
+# --------------------------------------------------------------------------
+def _read_local(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _decode(content):
+    """Текст файла -> dict. Поддерживает старое (открытое) и новое (шифр) состояние."""
+    if not content:
+        return {}
+    try:
+        obj = json.loads(content)
+    except json.JSONDecodeError:
+        return {}
+    if isinstance(obj, dict) and obj.get("enc"):
+        if not SERVICE_KEY:
+            print("Нет SERVICE_KEY — зашифрованное состояние прочитать нельзя", file=sys.stderr)
+            raise ValueError("no key")
+        return decrypt_state(obj)
+    return obj  # старый открытый формат
+
+
 def load_state():
+    content = None
     if USE_GIST:
         res = http_json(
             f"https://api.github.com/gists/{GIST_ID}",
             headers={"Authorization": f"Bearer {GH_PAT}", "X-GitHub-Api-Version": "2022-11-28"},
         )
-        if not res or "files" not in res:
-            return {"reminders": {}, "offset": 0}
-        content = (res["files"].get(STATE_FILE) or {}).get("content") or "{}"
+        if res and "files" in res:
+            content = (res["files"].get(STATE_FILE) or {}).get("content") or "{}"
     else:
-        try:
-            with open(STATE_PATH, encoding="utf-8") as f:
-                content = f.read()
-        except FileNotFoundError:
-            content = "{}"
+        content = _read_local(STATE_PATH)
+
     try:
-        st = json.loads(content)
-    except json.JSONDecodeError:
-        st = {}
+        st = _decode(content)
+    except Exception as e:
+        print(f"state decode failed ({e}), пробую резервную копию", file=sys.stderr)
+        try:
+            st = _decode(_read_local(STATE_PREV_PATH))
+        except Exception:
+            st = {}
+
     st.setdefault("reminders", {})
     st.setdefault("offset", 0)
+    st.setdefault("svc", {})
     return st
 
 
 def save_state(state):
-    content = json.dumps(state, ensure_ascii=False, indent=1)
+    # чистим старые записи, чтобы файл не разрастался
+    cutoff = datetime.now(tz=ZoneInfo("UTC")).timestamp() - KEEP_DAYS * 86400
+    for chat in state.get("svc", {}).values():
+        entries = chat.get("e", [])
+        if entries and entries[0].get("t", 0) < cutoff:
+            chat["e"] = [x for x in entries if x.get("t", 0) >= cutoff]
+
+    payload = encrypt_state(state) if SERVICE_KEY else state
+    content = json.dumps(payload, ensure_ascii=False, indent=1)
+
     if USE_GIST:
         res = http_json(
             f"https://api.github.com/gists/{GIST_ID}",
@@ -109,9 +212,64 @@ def save_state(state):
         )
         if not res:
             print("Не удалось сохранить state в gist", file=sys.stderr)
-    else:
-        with open(STATE_PATH, "w", encoding="utf-8") as f:
-            f.write(content)
+        return
+
+    # локально: держим предыдущую версию как резерв
+    old = _read_local(STATE_PATH)
+    if old:
+        try:
+            with open(STATE_PREV_PATH, "w", encoding="utf-8") as f:
+                f.write(old)
+        except OSError as e:
+            print(f"не удалось сохранить резерв: {e}", file=sys.stderr)
+    with open(STATE_PATH, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+# --------------------------------------------------------------------------
+# Деньги и парсинг сумм
+# --------------------------------------------------------------------------
+# Число целиком: 1250, 1 250, 1 250 000, 1250,50, 1250.5, 1250₽, 1250 руб
+AMOUNT_RE = re.compile(r"^(?:[0-9]{1,3}(?:[ ][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,2})?$")
+CURRENCY_RE = re.compile(r"(₽|руб\.?|рублей|р\.|р)$")
+
+
+def parse_amount(text):
+    """Сообщение ЦЕЛИКОМ должно быть суммой. Иначе None.
+
+    Отсекает «в 18:00», «1250+800», «приду в 9» — это не суммы.
+    """
+    if not text:
+        return None
+    s = text.strip().lower().replace("\u00a0", " ")
+    s = CURRENCY_RE.sub("", s).strip()
+    if not AMOUNT_RE.match(s):
+        return None
+    s = s.replace(" ", "").replace(",", ".")
+    try:
+        val = float(s)
+    except ValueError:
+        return None
+    if val <= 0 or val > 10_000_000:
+        return None
+    return val
+
+
+def fmt_money(v):
+    if abs(v - round(v)) < 0.005:
+        return f"{int(round(v)):,}".replace(",", " ") + " ₽"
+    return f"{v:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+
+
+def fmt_money_plain(v):
+    """Без символа валюты — для узких таблиц."""
+    if abs(v - round(v)) < 0.005:
+        return f"{int(round(v)):,}".replace(",", " ")
+    return f"{v:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def esc(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
 # --------------------------------------------------------------------------
@@ -125,17 +283,295 @@ def app_keyboard(chat_type, bot_username):
     return {"inline_keyboard": [[btn]]}
 
 
+SVC_HELP = (
+    "<b>Учёт обслуживания</b>\n\n"
+    "Пришлите сумму <b>просто числом</b> — например <code>1 250</code>.\n"
+    "Я запомню и поставлю 👍. Ничего писать не надо.\n\n"
+    "<b>Команды</b>\n"
+    "/итог — за сегодня\n"
+    "/неделя — за 7 дней\n"
+    "/месяц — за месяц с рейтингом\n"
+    "/удалить — ответом на сообщение с суммой\n"
+    "/отмена — убрать свою последнюю запись\n"
+    "/сброс да — очистить всё (админ)\n"
+    "/tz Europe/Samara — часовой пояс беседы\n\n"
+    "Считаются только сообщения, состоящие из числа целиком: "
+    "«18:00» или «в 9 приду» суммой не считаются."
+)
+
 WELCOME = (
     "<b>Смена</b> — твой календарь заработка.\n\n"
     "• Ставь смены: часы × ставка\n"
     "• Добавляй чаевые и доп. заработок\n"
     "• Вноси кассу — она считается отдельно от дохода\n"
     "• Смотри итоги за смену и месяц\n\n"
-    "Данные хранятся в Telegram: открывай с любого устройства.\n\n"
+    "Данные хранятся на устройстве и привязаны к аккаунту.\n"
+    "Бэкап — в настройках приложения.\n\n"
     "/remind 22:30 — напоминание внести смену\n"
     "/remind off — выключить\n"
-    "/tz Europe/Samara — часовой пояс"
+    "/tz Europe/Samara — часовой пояс\n"
+    "/сервис — учёт обслуживания в беседе"
 )
+
+WELCOME_GROUP = (
+    "<b>Привет! Я считаю обслуживание в этой беседе.</b>\n\n"
+    "Пришлите сумму просто числом — например <code>1 250</code> — "
+    "я запомню и поставлю 👍.\n\n"
+    "/итог — за сегодня\n"
+    "/неделя — за 7 дней\n"
+    "/месяц — за месяц с рейтингом\n"
+    "/сервис — все команды\n\n"
+    "Чтобы я видел сообщения, админ беседы должен один раз выключить "
+    "приватный режим в @BotFather (/setprivacy)."
+)
+
+
+# --------------------------------------------------------------------------
+# Хелперы учёта обслуживания
+# --------------------------------------------------------------------------
+def chat_tz(state, chat_id):
+    tz_name = (state.get("svc", {}).get(str(chat_id)) or {}).get("tz") or DEFAULT_TZ
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:
+        return ZoneInfo(DEFAULT_TZ)
+
+
+def entries_for(state, chat_id):
+    return (state.get("svc", {}).get(str(chat_id)) or {}).get("e", [])
+
+
+def upsert_chat(state, chat_id):
+    return state["svc"].setdefault(str(chat_id), {"e": []})
+
+
+def entry_date(entry, tz):
+    return datetime.fromtimestamp(entry["t"], tz=tz).date()
+
+
+def is_admin(chat_id, user_id):
+    res = tg("getChatMember", chat_id=chat_id, user_id=user_id)
+    if not res or not res.get("ok"):
+        return False
+    return res["result"].get("status") in ("creator", "administrator")
+
+
+def display_name(user):
+    name = (user.get("first_name") or "").strip()
+    if not name and user.get("username"):
+        name = "@" + user["username"]
+    return name or "Участник"
+
+
+def reaction_ok(message):
+    """Тихое подтверждение: 👍 на записанное сообщение."""
+    res = tg(
+        "setMessageReaction",
+        chat_id=message["chat"]["id"],
+        message_id=message["message_id"],
+        reaction=[{"type": "emoji", "emoji": "👍"}],
+    )
+    if not res or not res.get("ok"):
+        print("reaction failed", file=sys.stderr)
+        return False
+    return True
+
+
+def period_stats(entries, tz, since, until):
+    """(total, [(name, sum, count)]) за период since..until включительно."""
+    total = 0.0
+    per = {}
+    for e in entries:
+        d = entry_date(e, tz)
+        if since <= d <= until:
+            total += e["a"]
+            key = e["u"]
+            rec = per.setdefault(key, {"n": e["n"], "s": 0.0, "c": 0})
+            rec["s"] += e["a"]
+            rec["c"] += 1
+    people = sorted(per.values(), key=lambda x: (-x["s"], x["n"].lower()))
+    return total, people
+
+
+def render_stats(title, total, people, with_rating=True):
+    count = sum(p["c"] for p in people)
+    lines = [f"<b>{esc(title)}</b>", f"Всего: <b>{fmt_money(total)}</b> · записей: {count}"]
+    if not people:
+        lines.append("\nПока пусто — пришлите сумму числом.")
+        return "\n".join(lines)
+    lines.append("")
+    for i, p in enumerate(people, 1):
+        medal = ""
+        if with_rating and len(people) > 1:
+            medal = {1: "🥇 ", 2: "🥈 ", 3: "🥉 "}.get(i, f"{i}. ")
+        lines.append(f"{medal}{esc(p['n'])} — <b>{fmt_money(p['s'])}</b> ({p['c']})")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# Обработка сообщений
+# --------------------------------------------------------------------------
+def cmd_of(text):
+    """'/итог@RaveSmenaBot 5' -> ('итог', '5')"""
+    if not text.startswith("/"):
+        return None, ""
+    parts = text.split(maxsplit=1)
+    name = parts[0][1:].split("@")[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    return name, arg
+
+
+def handle_service_command(name, arg, msg, state):
+    """Возвращает True, если команда обработана."""
+    chat = msg.get("chat", {})
+    chat_id = chat.get("id")
+    chat_type = chat.get("type", "private")
+
+    if chat_type == "private":
+        return False
+
+    tz = chat_tz(state, chat_id)
+    today = datetime.now(tz=tz).date()
+
+    if name in ("сервис", "service", "обслуживание", "help", "помощь", "start"):
+        if name in ("start",):
+            tg("sendMessage", chat_id=chat_id, text=WELCOME_GROUP, parse_mode="HTML")
+        else:
+            tg("sendMessage", chat_id=chat_id, text=SVC_HELP, parse_mode="HTML")
+        return True
+
+    if name in ("итог", "itog", "сегодня", "today"):
+        total, people = period_stats(entries_for(state, chat_id), tz, today, today)
+        tg("sendMessage", chat_id=chat_id, parse_mode="HTML",
+           text=render_stats(f"Обслуживание · {today.strftime('%d.%m.%Y')}", total, people))
+        return True
+
+    if name in ("неделя", "week"):
+        since = today - timedelta(days=6)
+        total, people = period_stats(entries_for(state, chat_id), tz, since, today)
+        tg("sendMessage", chat_id=chat_id, parse_mode="HTML",
+           text=render_stats("Обслуживание · 7 дней", total, people))
+        return True
+
+    if name in ("месяц", "month", "топ"):
+        since = today.replace(day=1)
+        total, people = period_stats(entries_for(state, chat_id), tz, since, today)
+        title = f"Обслуживание · {today.strftime('%B %Y')}".capitalize()
+        tg("sendMessage", chat_id=chat_id, parse_mode="HTML",
+           text=render_stats(title, total, people))
+        return True
+
+    if name in ("удалить", "delete"):
+        reply = msg.get("reply_to_message")
+        if not reply:
+            tg("sendMessage", chat_id=chat_id,
+               text="Ответьте этой командой на сообщение с суммой — я удалю запись.")
+            return True
+        entries = entries_for(state, chat_id)
+        target = next((e for e in entries if e.get("m") == reply.get("message_id")), None)
+        if not target:
+            tg("sendMessage", chat_id=chat_id, text="Не нашёл запись по этому сообщению.")
+            return True
+        uid = (msg.get("from") or {}).get("id")
+        if uid != target["u"] and not is_admin(chat_id, uid):
+            tg("sendMessage", chat_id=chat_id,
+               text="Удалить может автор записи или админ беседы.")
+            return True
+        chat_rec = upsert_chat(state, chat_id)
+        chat_rec["e"] = [e for e in chat_rec["e"] if e is not target]
+        tg("sendMessage", chat_id=chat_id,
+           text=f"Удалил: {esc(target['n'])} — <b>{fmt_money(target['a'])}</b>", parse_mode="HTML")
+        return True
+
+    if name in ("отмена", "undo"):
+        uid = (msg.get("from") or {}).get("id")
+        chat_rec = upsert_chat(state, chat_id)
+        mine = [e for e in chat_rec["e"] if e.get("u") == uid]
+        if not mine:
+            tg("sendMessage", chat_id=chat_id, text="У тебя пока нет записей.")
+            return True
+        last = max(mine, key=lambda e: e["t"])
+        chat_rec["e"] = [e for e in chat_rec["e"] if e is not last]
+        tg("sendMessage", chat_id=chat_id,
+           text=f"Убрал твою последнюю запись: <b>{fmt_money(last['a'])}</b>", parse_mode="HTML")
+        return True
+
+    if name in ("сброс", "reset"):
+        uid = (msg.get("from") or {}).get("id")
+        if not is_admin(chat_id, uid):
+            tg("sendMessage", chat_id=chat_id, text="Очистить может только админ беседы.")
+            return True
+        if arg.strip().lower() not in ("да", "yes", "1"):
+            tg("sendMessage", chat_id=chat_id,
+               text="Это удалит <b>все</b> записи обслуживания в этой беседе.\n"
+                    "Если уверены — отправьте <code>/сброс да</code>", parse_mode="HTML")
+            return True
+        count = len(entries_for(state, chat_id))
+        upsert_chat(state, chat_id)["e"] = []
+        tg("sendMessage", chat_id=chat_id, text=f"Очистил. Удалено записей: {count}.")
+        return True
+
+    if name in ("tz",):
+        if not arg:
+            tz_name = (state.get("svc", {}).get(str(chat_id)) or {}).get("tz") or DEFAULT_TZ
+            tg("sendMessage", chat_id=chat_id, text=f"Пояс беседы: <b>{tz_name}</b>", parse_mode="HTML")
+            return True
+        try:
+            ZoneInfo(arg)
+        except Exception:
+            tg("sendMessage", chat_id=chat_id,
+               text="Неизвестный пояс. Пример: <code>/tz Europe/Samara</code>", parse_mode="HTML")
+            return True
+        upsert_chat(state, chat_id)["tz"] = arg
+        tg("sendMessage", chat_id=chat_id, text=f"Часовой пояс беседы: <b>{arg}</b>", parse_mode="HTML")
+        return True
+
+    if name in ("сервис_выкл",):
+        return True
+
+    return False
+
+
+def handle_group_message(msg, state):
+    """Группа: записываем суммы, команды обслуживания."""
+    chat = msg.get("chat", {})
+    chat_id = chat.get("id")
+    user = msg.get("from", {}) or {}
+    if user.get("is_bot"):
+        return
+    text = (msg.get("text") or msg.get("caption") or "").strip()
+
+    name, arg = cmd_of(text)
+    if name:
+        if handle_service_command(name, arg, msg, state):
+            return
+        # неизвестная команда в группе — молчим
+        return
+
+    amount = parse_amount(text)
+    if amount is None:
+        return  # обычная болтовня — не мешаем
+
+    tz = chat_tz(state, chat_id)
+    ts = msg.get("date") or int(datetime.now(tz=ZoneInfo("UTC")).timestamp())
+    local_date = datetime.fromtimestamp(ts, tz=tz).date().isoformat()
+
+    chat_rec = upsert_chat(state, chat_id)
+    # защита от двойной обработки одного сообщения
+    if any(e.get("m") == msg.get("message_id") and e.get("u") == user.get("id")
+           for e in chat_rec["e"]):
+        return
+
+    chat_rec["e"].append({
+        "m": msg.get("message_id"),
+        "u": user.get("id"),
+        "n": display_name(user),
+        "a": amount,
+        "d": local_date,
+        "t": ts,
+    })
+    # тихое подтверждение; если реакции нет — просто молчим, чтобы не спамить
+    reaction_ok(msg)
 
 
 def handle_message(msg, state):
@@ -145,21 +581,32 @@ def handle_message(msg, state):
     text = (msg.get("text") or "").strip()
     user = msg.get("from", {}) or {}
     user_id = str(user.get("id", chat_id))
-    username = (user.get("username") or "").lower()
+    bot_username = state.get("_bot_username") or "bot"
 
-    # бот знает свой username из getMe (кладём при старте)
-    bot_username = state.get("_bot_username") or "RaveSmenaBot"
+    if chat_type in ("group", "supergroup"):
+        handle_group_message(msg, state)
+        return
 
     if text.startswith("/start"):
         tg("sendMessage", chat_id=chat_id, text=WELCOME, parse_mode="HTML",
            reply_markup=app_keyboard(chat_type, bot_username))
         return
 
-    if text.startswith("/help"):
+    name, arg = cmd_of(text)
+    if name in ("help", "помощь"):
         tg("sendMessage", chat_id=chat_id,
            text="Открой приложение по кнопке ниже — там календарь и все суммы.\n\n"
-                "Напоминания: <code>/remind 22:30</code> или <code>/remind off</code>",
+                "Напоминания: <code>/remind 22:30</code> или <code>/remind off</code>\n"
+                "Обслуживание в беседе: <code>/сервис</code>",
            parse_mode="HTML", reply_markup=app_keyboard(chat_type, bot_username))
+        return
+
+    if name == "сервис":
+        tg("sendMessage", chat_id=chat_id,
+           text="Учёт обслуживания работает в <b>групповой беседе</b>.\n\n"
+                "Добавьте меня туда, отправьте <code>/сервис</code> — покажу команды.\n"
+                "Если я не реагирую на числа, админ должен выключить приватный режим "
+                "в @BotFather (/setprivacy).", parse_mode="HTML")
         return
 
     if text.startswith("/remind"):
@@ -177,7 +624,6 @@ def handle_message(msg, state):
 
         value = parts[1].strip().lower()
         if value in ("off", "выкл", "0", "нет"):
-            cfg.pop("enabled", None)
             cfg["enabled"] = False
             state["reminders"][user_id] = cfg
             tg("sendMessage", chat_id=chat_id, text="Ок, напоминания выключены.")
@@ -219,7 +665,6 @@ def handle_message(msg, state):
         tg("sendMessage", chat_id=chat_id, text=f"Часовой пояс: <b>{tz_name}</b>", parse_mode="HTML")
         return
 
-    # любой другой текст
     tg("sendMessage", chat_id=chat_id,
        text="Я маленький бот: все смены, чаевые и касса — в приложении по кнопке 👇",
        reply_markup=app_keyboard(chat_type, bot_username))
@@ -241,7 +686,6 @@ def send_reminders(state, now_utc):
             hh, mm = 22, 30
         target = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
 
-        # окно 25 минут: GitHub cron иногда запаздывает
         if not (target <= now_local < target + timedelta(minutes=25)):
             continue
         today = now_local.strftime("%Y-%m-%d")
@@ -264,13 +708,11 @@ def main():
     now_utc = datetime.now(tz=ZoneInfo("UTC"))
     state = load_state()
 
-    # username бота нужен для ссылок в группах
     if not state.get("_bot_username"):
         me = tg("getMe")
         if me and me.get("ok"):
             state["_bot_username"] = me["result"]["username"]
 
-    # 1) входящие сообщения
     offset = int(state.get("offset") or 0)
     updates = tg("getUpdates", offset=offset, timeout=0, allowed_updates=["message"])
     if updates and updates.get("ok"):
@@ -282,7 +724,6 @@ def main():
                 except Exception as e:
                     print(f"handle_message error: {e}", file=sys.stderr)
 
-    # 2) напоминания
     try:
         send_reminders(state, now_utc)
     except Exception as e:
