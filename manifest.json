@@ -1,0 +1,14 @@
+{
+  "name": "Смена — учёт смен и дохода",
+  "short_name": "Смена",
+  "description": "Календарь смен официанта: часы, ставка, чаевые, касса и итоги месяца",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F4EFE8",
+  "theme_color": "#F4EFE8",
+  "lang": "ru",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,1416 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F4EFE8">
+<title>Смена — учёт смен и дохода официанта</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --bg:#F4EFE8;
+    --card:#FFFFFF;
+    --ink:#201B16;
+    --muted:#8B8177;
+    --line:#EDE4D8;
+    --soft:#F7F2EA;
+    --brand:#E4572E;
+    --brand-dark:#C74320;
+    --brand-soft:#FBE7DE;
+    --green:#0F9D6E;
+    --amber:#E89B0C;
+    --radius:20px;
+    --shadow:0 1px 2px rgba(32,27,22,.04), 0 8px 24px rgba(32,27,22,.06);
+    font-size:16px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(1200px 600px at 85% -10%, #F0E2D2 0%, rgba(240,226,210,0) 60%),
+      var(--bg);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  button{font-family:inherit;border:0;background:none;color:inherit;padding:0;cursor:pointer}
+  input{font-family:inherit}
+  .hidden{display:none !important}
+
+  .app{
+    max-width:440px;margin:0 auto;min-height:100vh;
+    display:flex;flex-direction:column;
+    padding:0 16px calc(96px + env(safe-area-inset-bottom));
+    position:relative;
+  }
+
+  /* ---------- Header ---------- */
+  .top{display:flex;align-items:center;justify-content:space-between;padding:22px 2px 14px;padding-top:calc(22px + var(--tg-top, 0px))}
+  .hello-title{font-size:20px;font-weight:800;letter-spacing:-.02em}
+  .hello-sub{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .sync-badge{display:inline-flex;align-items:center;gap:5px;font-size:9.5px;font-weight:700;color:#8B8177;margin-top:6px;background:#EDE4D8;border-radius:999px;padding:3px 8px}
+  .sync-badge::before{content:"";width:5px;height:5px;border-radius:50%;background:#A79C90}
+  .sync-badge[data-st="ok"]{color:#0F7A57;background:#E1F2EA}
+  .sync-badge[data-st="ok"]::before{background:#0F9D6E}
+  .sync-badge[data-st="warn"]{color:#8A6207;background:#FCF0D4}
+  .sync-badge[data-st="warn"]::before{background:#E89B0C}
+  .btn-share{
+    width:100%;margin-top:14px;padding:14px;border-radius:16px;
+    background:#2A1D16;color:#fff;font-size:13.5px;font-weight:800;
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    box-shadow:0 10px 20px -8px rgba(42,29,22,.4);
+  }
+  .btn-share:active{transform:scale(.98)}
+  .avatar{width:38px;height:38px;border-radius:50%;background:#221D19;color:#fff;font-weight:700;font-size:15px;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow);flex:0 0 auto}
+  .top-actions{display:flex;gap:8px;align-items:center}
+  .icon-btn{
+    width:38px;height:38px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    background:var(--card);border:1px solid var(--line);color:#5B5249;
+    box-shadow:var(--shadow);
+  }
+  .icon-btn:active{transform:scale(.95)}
+
+
+  /* ---------- Money card ---------- */
+  .money-card{
+    position:relative;overflow:hidden;
+    border-radius:24px;padding:18px 18px 14px;color:#fff;
+    background:linear-gradient(135deg,#2C211A 0%,#1E1712 55%,#251A13 100%);
+    box-shadow:0 16px 32px -12px rgba(46,30,18,.45);
+  }
+  .money-card::before{
+    content:"";position:absolute;width:280px;height:280px;border-radius:50%;
+    right:-120px;top:-160px;
+    background:radial-gradient(circle, rgba(228,87,46,.5) 0%, rgba(228,87,46,0) 70%);
+  }
+  .money-card::after{
+    content:"";position:absolute;width:200px;height:200px;border-radius:50%;
+    left:-110px;bottom:-140px;
+    background:radial-gradient(circle, rgba(232,155,12,.22) 0%, rgba(232,155,12,0) 70%);
+  }
+  .mc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative;z-index:1}
+  .mc-label{font-size:12px;color:rgba(255,255,255,.65);font-weight:600;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mc-chip{
+    font-size:10.5px;font-weight:700;color:#FFD9C9;
+    background:rgba(228,87,46,.28);border:1px solid rgba(228,87,46,.45);
+    padding:4px 9px;border-radius:999px;white-space:nowrap;
+  }
+  .mc-sum{
+    position:relative;z-index:1;
+    font-size:38px;font-weight:800;letter-spacing:-.03em;line-height:1.1;
+    margin-top:6px;font-variant-numeric:tabular-nums;
+  }
+  .mc-split{
+    position:relative;z-index:1;
+    display:flex;gap:8px;margin-top:14px;
+  }
+  .mc-split > div{flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:8px 10px}
+  .mc-k{font-size:10.5px;color:rgba(255,255,255,.55);font-weight:600}
+  .mc-v{font-size:13px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+  .mc-cash{
+    position:relative;z-index:1;
+    display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+    margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.1);
+    font-size:10.5px;color:rgba(255,255,255,.5);
+  }
+  .mc-cash b{font-size:12.5px;color:rgba(255,255,255,.85);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  /* ---------- Cards ---------- */
+  .card{
+    background:var(--card);border:1px solid rgba(237,228,216,.9);
+    border-radius:var(--radius);padding:14px;margin-top:12px;box-shadow:var(--shadow);
+  }
+  .card-title{font-size:13.5px;font-weight:800;letter-spacing:-.01em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+  .card-title .muted{font-weight:600;color:var(--muted);font-size:11.5px}
+
+  /* ---------- Calendar ---------- */
+  .month-nav{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+  .nav-btn{width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--soft);font-size:16px;color:#5B5249;display:flex;align-items:center;justify-content:center}
+  .nav-btn:active{background:#EFE7DA}
+  .month-label{font-size:15px;font-weight:800;letter-spacing:-.01em;margin-left:4px;text-transform:capitalize}
+  .today-btn{margin-left:auto;font-size:11.5px;font-weight:700;color:var(--brand);background:var(--brand-soft);padding:6px 10px;border-radius:999px}
+  .weekdays{display:grid;grid-template-columns:repeat(7,1fr);margin:2px 0 4px}
+  .weekdays span{text-align:center;font-size:10.5px;font-weight:700;color:#A79C90;text-transform:uppercase;letter-spacing:.04em;padding:4px 0}
+  .calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+  .cal-day{
+    position:relative;border-radius:13px;min-height:54px;display:flex;flex-direction:column;
+    align-items:center;padding:5px 2px 4px;background:transparent;transition:background .15s, transform .1s;
+  }
+  .cal-day:active{transform:scale(.94)}
+  .cal-day.out{visibility:hidden;pointer-events:none}
+  .cal-day .d-num{
+    font-size:13.5px;font-weight:600;color:#3D362E;width:24px;height:24px;
+    display:flex;align-items:center;justify-content:center;border-radius:50%;
+    font-variant-numeric:tabular-nums;
+  }
+  .cal-day.weekend .d-num{color:#B05A3B}
+  .cal-day.today .d-num{background:var(--brand);color:#fff;font-weight:800}
+  .cal-day.selected{background:var(--soft);box-shadow:inset 0 0 0 1.5px #E0D4C2}
+  .cal-day.selected .d-num{color:var(--brand-dark)}
+  .cal-day.today.selected .d-num{color:#fff}
+  .d-info{display:flex;align-items:center;gap:3px;margin-top:2px;min-height:12px}
+  .d-dot{width:5px;height:5px;border-radius:50%;flex:0 0 auto}
+  .d-amt{font-size:10px;font-weight:800;color:#3D362E;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .d-tip{width:4px;height:4px;border-radius:50%;background:var(--amber);opacity:.9}
+  /* future scheduled days */
+  .d-dot.ring{background:transparent !important;box-shadow:inset 0 0 0 1.4px var(--tp-c)}
+  .d-amt.planned-amt{color:#A79C90;font-weight:600}
+
+  .legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+  .legend .lg{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted);font-weight:600;background:var(--soft);padding:3px 8px;border-radius:999px}
+  .legend .lg i{width:6px;height:6px;border-radius:50%}
+
+  /* ---------- Shift list ---------- */
+  .list-head{display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:800;margin-bottom:4px}
+  .list-head span{font-size:11.5px;color:var(--muted);font-weight:600}
+  .shift-row{display:flex;align-items:center;gap:11px;padding:9px 2px;border-bottom:1px solid #F3EDE3}
+  .shift-row:last-child{border-bottom:0}
+  .sr-date{width:40px;height:42px;border-radius:12px;background:var(--soft);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:0 0 auto}
+  .sr-date b{font-size:14.5px;line-height:1;font-variant-numeric:tabular-nums}
+  .sr-date span{font-size:9px;color:var(--muted);text-transform:uppercase;font-weight:700;letter-spacing:.03em;margin-top:2px}
+  .sr-main{flex:1;min-width:0}
+  .sr-title{font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px}
+  .plan-badge{font-size:8.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#8B7A63;background:#F1E7D8;border-radius:5px;padding:2px 5px}
+  .sr-title i{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+  .sr-sub{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sr-amount{font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
+  .sr-amount small{display:block;font-size:9.5px;color:var(--amber);font-weight:700;margin-top:1px}
+  .empty{padding:14px 4px;font-size:12.5px;color:var(--muted);text-align:center;line-height:1.5}
+
+  /* ---------- Tabbar ---------- */
+  .tabbar{
+    position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:440px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:8px 34px calc(8px + env(safe-area-inset-bottom));
+    background:rgba(255,255,255,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    border-top:1px solid var(--line);z-index:40;
+  }
+  .tab{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;font-weight:700;color:#A79C90;padding:6px 24px;border-radius:12px}
+  .tab svg{width:22px;height:22px}
+  .tab.active{color:var(--brand)}
+  .fab{
+    position:absolute;left:50%;top:-22px;transform:translateX(-50%);
+    width:54px;height:54px;border-radius:50%;
+    background:linear-gradient(145deg,#F06A3F,var(--brand));
+    color:#fff;font-size:28px;font-weight:300;line-height:1;
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 10px 22px -6px rgba(228,87,46,.55), inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .fab:active{transform:translateX(-50%) scale(.93)}
+
+  /* ---------- Stats view ---------- */
+  .stats-screen .head{font-size:20px;font-weight:800;letter-spacing:-.02em;margin:4px 2px 2px}
+  .bt-label{font-size:12px;color:var(--muted);font-weight:600}
+  .bt-sum{font-size:32px;font-weight:800;letter-spacing:-.03em;margin:2px 0 12px;font-variant-numeric:tabular-nums}
+  .bt-rows .row{display:flex;justify-content:space-between;font-size:12.5px;padding:7px 0;border-top:1px solid #F3EDE3}
+  .bt-rows .row span{color:#4B4239}
+  .bt-rows .row b{font-variant-numeric:tabular-nums}
+  .bt-rows .row.total{margin-top:4px;border-top:1.5px solid var(--line);padding-top:10px}
+  .bt-rows .row.total span{color:var(--muted);font-size:11.5px}
+  .bt-rows .row b{white-space:nowrap}
+  .bars{display:flex;gap:6px;align-items:flex-end;height:158px;padding-top:4px}
+  .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;height:100%}
+  .bar-val{font-size:9.5px;color:var(--muted);font-weight:700;font-variant-numeric:tabular-nums}
+  .bar{width:100%;max-width:30px;border-radius:8px 8px 5px 5px;background:linear-gradient(180deg,#ECDFCE,#E2D2BC)}
+  .bar.now{background:linear-gradient(180deg,#F07B52,var(--brand))}
+  .bar-lab{font-size:9.5px;color:var(--muted);font-weight:600;white-space:nowrap}
+  .type-row{display:flex;align-items:center;gap:10px;padding:8px 0}
+  .type-row .tr-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+  .type-row .tr-name{font-size:12.5px;font-weight:700;flex:1}
+  .type-row .tr-sub{font-size:10.5px;color:var(--muted);font-weight:600;margin-top:1px}
+  .type-row .tr-sum{font-size:13px;font-weight:800;text-align:right;font-variant-numeric:tabular-nums}
+  .type-row .tr-sum small{display:block;font-size:10px;color:var(--muted);font-weight:600}
+  .tr-bar{height:4px;border-radius:4px;background:#F1E8DB;overflow:hidden;margin:2px 0 8px 19px}
+  .tr-bar i{display:block;height:100%;border-radius:4px}
+  .avgs{display:flex;gap:8px;text-align:center}
+  .avgs > div{flex:1;background:var(--soft);border-radius:14px;padding:10px 6px}
+  .avg-v{font-size:14.5px;font-weight:800;font-variant-numeric:tabular-nums}
+  .avg-k{font-size:9.5px;color:var(--muted);font-weight:600;margin-top:3px;line-height:1.3}
+  .note-card{font-size:11px;color:var(--muted);line-height:1.55;margin-top:12px;padding:0 6px}
+  .note-card b{color:#4B4239}
+
+  /* ---------- Bottom sheet ---------- */
+  .backdrop{
+    position:fixed;inset:0;background:rgba(28,20,14,.45);opacity:0;pointer-events:none;
+    transition:opacity .22s ease;z-index:50;backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);
+  }
+  .backdrop.show{opacity:1;pointer-events:auto}
+  .sheet{
+    position:fixed;left:50%;bottom:0;transform:translate(-50%,105%);
+    width:100%;max-width:440px;max-height:92vh;overflow-y:auto;
+    background:#FFFDF9;border-radius:26px 26px 0 0;z-index:60;
+    padding:10px 18px calc(20px + env(safe-area-inset-bottom));
+    transition:transform .28s cubic-bezier(.32,.72,.25,1);
+    box-shadow:0 -18px 50px rgba(28,20,14,.25);
+  }
+  .sheet.open{transform:translate(-50%,0)}
+  .sheet-grab{width:38px;height:4.5px;border-radius:4px;background:#E3D8C9;margin:0 auto 10px}
+  .sheet-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
+  .sheet-title{font-size:19px;font-weight:800;letter-spacing:-.02em}
+  .sheet-sub{font-size:12px;color:var(--muted);margin-top:3px;font-weight:600}
+  .field{margin-bottom:12px;flex:1;min-width:0}
+  .field label{display:block;font-size:11.5px;font-weight:700;color:#6B6157;margin-bottom:6px;white-space:nowrap}
+  .field-hint{font-size:9.5px;color:#A79C90;font-weight:500;margin-top:4px;line-height:1.35}
+  .field input{
+    width:100%;border:1.5px solid #EAE0D2;background:#FBF6EE;border-radius:13px;
+    padding:12px 13px;font-size:16px;font-weight:700;color:var(--ink);outline:none;
+    font-variant-numeric:tabular-nums;transition:border-color .15s, background .15s;
+  }
+  .field input:focus{border-color:var(--brand);background:#fff}
+  .field input::placeholder{color:#C3B8AA;font-weight:600}
+  .field input[type="time"]{letter-spacing:-.01em}
+  .field-row{display:flex;gap:10px}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .chip{
+    border:1.5px solid #EAE0D2;background:#FBF6EE;border-radius:13px;
+    padding:8px 11px;display:flex;flex-direction:column;gap:1px;min-width:96px;
+    transition:all .15s;
+  }
+  .chip .c-name{font-size:12.5px;font-weight:800;display:flex;align-items:center;gap:6px}
+  .chip .c-name i{width:7px;height:7px;border-radius:50%}
+  .chip .c-rate{font-size:10px;color:#A79C90;font-weight:600;padding-left:13px}
+  .chip.active{border-color:var(--ink);background:#fff;box-shadow:0 3px 10px rgba(32,27,22,.08)}
+  .chip.active .c-rate{color:#6B6157}
+  .preview{
+    display:flex;justify-content:space-between;align-items:center;gap:12px;
+    background:linear-gradient(135deg,#2C211A,#1E1712);border-radius:18px;
+    padding:13px 16px;margin:4px 0 14px;color:#fff;
+  }
+  .pv-label{font-size:10.5px;color:rgba(255,255,255,.55);font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+  .pv-formula{font-size:10.5px;color:rgba(255,255,255,.6);margin-top:3px;line-height:1.4}
+  .pv-sum{font-size:23px;font-weight:800;letter-spacing:-.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .btn-primary{
+    width:100%;padding:15px;border-radius:16px;background:var(--brand);color:#fff;
+    font-size:15px;font-weight:800;letter-spacing:-.01em;margin-top:2px;
+    box-shadow:0 8px 18px -6px rgba(228,87,46,.5);transition:transform .1s;
+  }
+  .btn-primary:active{transform:scale(.98);background:var(--brand-dark)}
+  .btn-danger{width:100%;padding:13px;border-radius:16px;color:#C0392B;font-size:13px;font-weight:700;margin-top:8px;background:#FBEEEB}
+  .settings-group{margin-bottom:16px}
+  .settings-group > label{display:block;font-size:11.5px;font-weight:700;color:#6B6157;margin-bottom:7px}
+  .type-edit{display:flex;gap:7px;align-items:center;margin-bottom:7px}
+  .type-edit .te-dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto}
+  .type-edit input{border:1.5px solid #EAE0D2;background:#FBF6EE;border-radius:11px;padding:9px 11px;font-size:13px;font-weight:700;outline:none;min-width:0}
+  .type-edit input:focus{border-color:var(--brand);background:#fff}
+  .type-edit .te-name{flex:1.4}
+  .type-edit .te-rate{flex:1;font-variant-numeric:tabular-nums}
+  .type-edit .te-del{width:30px;height:30px;border-radius:9px;background:#FBEEEB;color:#C0392B;display:flex;align-items:center;justify-content:center;flex:0 0 auto;font-size:15px}
+  .btn-ghost{
+    width:100%;padding:12px;border-radius:14px;border:1.5px dashed #DCCFBD;color:#6B6157;
+    font-size:12.5px;font-weight:700;background:transparent;margin-bottom:12px;
+  }
+  .toast{
+    position:fixed;left:50%;bottom:110px;transform:translate(-50%,16px);
+    background:#221D19;color:#fff;font-size:12.5px;font-weight:700;
+    padding:10px 16px;border-radius:999px;opacity:0;pointer-events:none;
+    transition:all .25s;z-index:80;box-shadow:0 10px 24px rgba(0,0,0,.25);white-space:nowrap;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* desktop niceties */
+  @media(min-width:520px){
+    .app{padding-bottom:120px}
+    .tabbar{border-radius:26px 26px 0 0;border:1px solid var(--line);border-bottom:0}
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header class="top">
+    <div>
+      <div class="hello-title">Привет, <span id="userName">Соня</span></div>
+      <div class="hello-sub">Твои смены и доход</div>
+      <div class="sync-badge hidden" id="syncBadge">Только на устройстве</div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btnSettings" aria-label="Настройки">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <button class="avatar" id="btnAvatar" aria-label="Профиль">С</button>
+    </div>
+  </header>
+
+  <!-- ================= CALENDAR VIEW ================= -->
+  <main class="view" id="view-calendar">
+    <section class="money-card">
+      <div class="mc-top">
+        <div class="mc-label">Заработано в <span id="mcMonth">декабре</span></div>
+        <div class="mc-chip" id="mcDelta">—</div>
+      </div>
+      <div class="mc-sum" id="mcTotal">0 ₽</div>
+      <div class="mc-split">
+        <div><div class="mc-k">Ставка</div><div class="mc-v" id="mcBase">0 ₽</div></div>
+        <div><div class="mc-k">Чаевые</div><div class="mc-v" id="mcTips">0 ₽</div></div>
+        <div><div class="mc-k">Доп.</div><div class="mc-v" id="mcExtra">0 ₽</div></div>
+      </div>
+      <div class="mc-cash"><span>Касса за месяц · оборот, не входит в доход</span><b id="mcCash">0 ₽</b></div>
+      <div class="mc-cash hidden" id="mcPlanRow" style="border-top:0;padding-top:2px;margin-top:2px"><span>Запланировано · будущие смены</span><b id="mcPlan">0 ₽</b></div>
+    </section>
+
+    <section class="card">
+      <div class="month-nav">
+        <button class="nav-btn" id="prevM" aria-label="Предыдущий месяц">‹</button>
+        <button class="month-label" id="monthLabel">Декабрь 2026</button>
+        <button class="nav-btn" id="nextM" aria-label="Следующий месяц">›</button>
+        <button class="today-btn" id="todayBtn">Сегодня</button>
+      </div>
+      <div class="weekdays">
+        <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
+      </div>
+      <div class="calendar" id="calendar"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+
+    <section class="card">
+      <div class="list-head">Смены месяца <span id="listCount"></span></div>
+      <div id="shiftList"></div>
+    </section>
+  </main>
+
+  <!-- ================= STATS VIEW ================= -->
+  <main class="view stats-screen hidden" id="view-stats">
+    <div class="head" style="margin-top:8px">Итоги · <span id="statsMonth">декабрь</span></div>
+    <div class="hello-sub" style="margin-bottom:4px">Полная картина по месяцу</div>
+
+    <section class="card" style="margin-top:14px">
+      <div class="bt-label">Доход за месяц</div>
+      <div class="bt-sum" id="stTotal">0 ₽</div>
+      <div class="bt-rows">
+        <div class="row"><span>Оплата часов</span><b id="stBase">0 ₽</b></div>
+        <div class="row"><span>Чаевые</span><b id="stTips">0 ₽</b></div>
+        <div class="row"><span>Доп. заработок</span><b id="stExtra">0 ₽</b></div>
+        <div class="row"><span>Ещё придёт с будущих смен</span><b id="stPlan">0 ₽</b></div>
+        <div class="row total"><span>Касса за месяц<br><small style="font-size:10px">оборот, не входит в доход</small></span><b id="stCash">0 ₽</b></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">Заработок по неделям <span class="muted" id="barsSum"></span></div>
+      <div class="bars" id="bars"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">По типам смен</div>
+      <div id="byType"></div>
+    </section>
+
+    <section class="card avgs">
+      <div><div class="avg-v" id="avgShift">0 ₽</div><div class="avg-k">в среднем<br>за смену</div></div>
+      <div><div class="avg-v" id="avgHour">0 ₽</div><div class="avg-k">в среднем<br>в час</div></div>
+      <div><div class="avg-v" id="totHours">0 ч</div><div class="avg-k">часов<br>за месяц</div></div>
+    </section>
+
+    <button class="btn-share" id="btnShare">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/></svg>
+      Поделиться итогами в Telegram
+    </button>
+
+    <div class="note-card">
+      <b>Как считаем:</b> доход = часы × ставка + чаевые + доп. заработок.
+      Касса — это выручка зала, она суммируется отдельно и не входит в доход.
+    </div>
+  </main>
+
+  <!-- ================= TABBAR ================= -->
+  <nav class="tabbar">
+    <button class="tab active" data-tab="calendar" id="tabCalendar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="4"/><path d="M16 2v4M8 2v4M3 10h18"/><circle cx="12" cy="15" r="1.6" fill="currentColor" stroke="none"/></svg>
+      Календарь
+    </button>
+    <button class="fab" id="fab" aria-label="Добавить смену">+</button>
+    <button class="tab" data-tab="stats" id="tabStats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+      Итоги
+    </button>
+  </nav>
+</div>
+
+<!-- ================= SHIFT SHEET ================= -->
+<div class="backdrop" id="backdrop"></div>
+<div class="sheet" id="sheet">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head">
+    <div>
+      <div class="sheet-title" id="sheetTitle">Смена</div>
+      <div class="sheet-sub" id="sheetSub">—</div>
+    </div>
+    <button class="icon-btn" id="sheetClose" aria-label="Закрыть" style="width:34px;height:34px">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <div class="field">
+    <label>Тип смены</label>
+    <div class="chips" id="typeChips"></div>
+  </div>
+
+  <div class="field-row">
+    <div class="field">
+      <label>Часы</label>
+      <input id="fHours" inputmode="decimal" placeholder="8" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Ставка, ₽/час</label>
+      <input id="fRate" inputmode="numeric" placeholder="450" autocomplete="off">
+    </div>
+  </div>
+
+  <div class="field-row">
+    <div class="field">
+      <label>Чаевые, ₽</label>
+      <input id="fTips" inputmode="numeric" placeholder="0" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Доп. заработок, ₽</label>
+      <input id="fExtra" inputmode="numeric" placeholder="0" autocomplete="off">
+      <div class="field-hint">% от кассы или бонус</div>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>Касса за смену, ₽</label>
+    <input id="fCash" inputmode="numeric" placeholder="0" autocomplete="off">
+    <div class="field-hint">выручка зала — суммируется отдельно и не входит в доход</div>
+  </div>
+
+  <div class="preview">
+    <div>
+      <div class="pv-label">Итого за смену</div>
+      <div class="pv-formula" id="pvFormula">укажи часы и ставку</div>
+    </div>
+    <div class="pv-sum" id="pvSum">0 ₽</div>
+  </div>
+
+  <button class="btn-primary" id="btnSave">Сохранить смену</button>
+  <button class="btn-danger hidden" id="btnDelete">Удалить смену</button>
+</div>
+
+<!-- ================= SETTINGS SHEET ================= -->
+<div class="sheet" id="settingsSheet">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head">
+    <div>
+      <div class="sheet-title">Настройки</div>
+      <div class="sheet-sub">Имя и типы смен со ставками</div>
+    </div>
+    <button class="icon-btn" id="settingsClose" aria-label="Закрыть" style="width:34px;height:34px">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <div class="settings-group">
+    <label>Твоё имя</label>
+    <div class="field" style="margin-bottom:0">
+      <input id="fName" placeholder="Соня" autocomplete="off">
+    </div>
+  </div>
+
+  <div class="settings-group">
+    <label>Типы смен и ставка по умолчанию, ₽/час</label>
+    <div id="typeEditList"></div>
+    <button class="btn-ghost" id="btnAddType">+ Добавить тип смены</button>
+  </div>
+
+  <button class="btn-primary" id="settingsDone">Готово</button>
+</div>
+
+<div class="toast" id="toast">Смена сохранена</div>
+
+<!-- ================= WELCOME SHEET ================= -->
+<div class="sheet" id="welcomeSheet" style="z-index:70">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head">
+    <div>
+      <div class="sheet-title">Добро пожаловать</div>
+      <div class="sheet-sub">Пара секунд — и ты считаешь свой заработок</div>
+    </div>
+    <button class="icon-btn" id="welcomeClose" aria-label="Закрыть" style="width:34px;height:34px">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <div class="welcome-list">
+    <div class="wl-row"><span class="wl-ico" style="background:#FBE7DE">1</span><div><b>Тапни день в календаре</b><span>и поставь себе смену: часы и ставку</span></div></div>
+    <div class="wl-row"><span class="wl-ico" style="background:#E1F2EA">2</span><div><b>Добавь чаевые и кассу</b><span>оприходуй чай и внеси кассу за смену</span></div></div>
+    <div class="wl-row"><span class="wl-ico" style="background:#ECE8FB">3</span><div><b>Смотри итоги</b><span>за смену, месяц и по типам смен</span></div></div>
+  </div>
+
+  <div class="preview" style="margin-top:6px">
+    <div>
+      <div class="pv-label">Твои данные</div>
+      <div class="pv-formula" id="welcomeSyncText">Сохраняются в Telegram</div>
+    </div>
+    <div style="font-size:24px;opacity:.9">🔒</div>
+  </div>
+
+  <button class="btn-primary" id="welcomeStart">Понятно, поехали</button>
+</div>
+
+<style>
+  .welcome-list{display:flex;flex-direction:column;gap:12px;margin:4px 0 14px}
+  .wl-row{display:flex;gap:11px;align-items:flex-start}
+  .wl-ico{width:26px;height:26px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:800;color:#5B5249;flex:0 0 auto}
+  .wl-row b{display:block;font-size:13px;font-weight:800;letter-spacing:-.01em}
+  .wl-row span{font-size:11.5px;color:var(--muted);line-height:1.35}
+</style>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- utils ---------- */
+  var $ = function(s){ return document.querySelector(s); };
+  var MONTHS_NOM = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+  var MONTHS_PREP = ['январе','феврале','марте','апреле','мае','июне','июле','августе','сентябре','октябре','ноябре','декабре'];
+  var MONTHS_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  var MONTHS_PREP_GEN = ['январю','февралю','марту','апрелю','маю','июню','июлю','августу','сентябрю','октябрю','ноябрю','декабрю'];
+  var WEEKDAYS = ['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'];
+  var PALETTE = ['#E4572E','#6D5BD0','#0F9D6E','#D97706','#DB2777','#2563EB','#0891B2','#65A30D'];
+
+  function pad(n){ return String(n).padStart(2,'0'); }
+  function keyOf(y,m,d){ return y+'-'+pad(m+1)+'-'+pad(d); }
+  function parseKey(k){ var p = k.split('-'); return { y:+p[0], m:+p[1]-1, d:+p[2] }; }
+  function fmt(n){
+    n = Math.round(n);
+    return n.toLocaleString('ru-RU').replace(/\u00A0/g,' ') + ' ₽';
+  }
+  function shortMoney(n){
+    if(n >= 1000){ var v = Math.round(n/100)/10; return String(v).replace('.',',') + 'к'; }
+    return String(Math.round(n));
+  }
+  function num(v){
+    if(typeof v === 'number') return v;
+    if(!v) return 0;
+    var x = parseFloat(String(v).replace(/\s/g,'').replace(',','.'));
+    return isNaN(x) ? 0 : x;
+  }
+  function fmtHours(h){ return (Math.round(h*10)/10).toString().replace('.',',') + ' ч'; }
+  function plural(n, one, few, many){
+    n = Math.abs(n);
+    var n10 = n % 10, n100 = n % 100;
+    if(n10 === 1 && n100 !== 11) return one;
+    if(n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return few;
+    return many;
+  }
+  function shiftsWord(n){ return n + ' ' + plural(n, 'смена', 'смены', 'смен'); }
+
+  /* ==================================================================
+     TELEGRAM MINI APP LAYER
+     - Telegram.WebApp.initData / theme / haptics / MainButton
+     - CloudStorage sync (per-user, works across devices), chunked
+       because Telegram limits each value to 4096 chars
+     - offline-first: localStorage is read instantly, cloud merges later
+     ================================================================== */
+  var tgApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+  var cloud  = (tgApp && tgApp.CloudStorage && tgApp.isVersionAtLeast && tgApp.isVersionAtLeast('6.9')) ? tgApp.CloudStorage : null;
+
+  if(tgApp){
+    try{ tgApp.ready(); tgApp.expand(); }catch(e){}
+    try{ tgApp.setHeaderColor('#F4EFE8'); tgApp.setBackgroundColor('#F4EFE8'); }catch(e){}
+    try{ if(tgApp.MainButton && tgApp.MainButton.hide) tgApp.MainButton.hide(); }catch(e){}
+    try{
+      var safeTop = (tgApp.contentSafeAreaInset && tgApp.contentSafeAreaInset.top) || 0;
+      document.documentElement.style.setProperty('--tg-top', safeTop + 'px');
+    }catch(e){}
+  }
+
+  function hap(kind){
+    try{
+      if(!tgApp || !tgApp.HapticFeedback) return;
+      if(kind === 'ok')   tgApp.HapticFeedback.notificationOccurred('success');
+      else if(kind === 'err') tgApp.HapticFeedback.notificationOccurred('error');
+      else tgApp.HapticFeedback.impactOccurred(kind || 'light');
+    }catch(e){}
+  }
+
+  var KEY = 'shift-app-v2';
+  var memStore = null;
+
+  function readLocal(){
+    try{
+      var raw = localStorage.getItem(KEY);
+      if(raw) return JSON.parse(raw);
+    }catch(e){}
+    return memStore;
+  }
+  function writeLocal(){
+    memStore = state;
+    try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
+  }
+
+  /* ---- CloudStorage with chunking ---- */
+  var CHUNK = 3500;          // safe margin under the 4096 limit
+  var cloudTimer = null;
+  var cloudState = 'idle';   // idle | syncing | synced | local
+
+  function cSet(k, v){ return new Promise(function(res){ try{ cloud.setItem(k, v, function(err){ res(!err); }); }catch(e){ res(false); } }); }
+  function cRemove(k){ return new Promise(function(res){ try{ cloud.removeItem(k, function(err){ res(!err); }); }catch(e){ res(false); } }); }
+  function cGet(k){ return new Promise(function(res){ try{ cloud.getItem(k, function(err, val){ res(err ? null : val); }); }catch(e){ res(null); } }); }
+  function cGetMany(keys){ return new Promise(function(res){ try{ cloud.getItems(keys, function(err, vals){ res(err ? {} : (vals||{})); }); }catch(e){ res({}); } }); }
+
+  function cloudSave(){
+    if(!cloud) return Promise.resolve(false);
+    var json = JSON.stringify(state);
+    var chunks = [];
+    for(var i = 0; i < json.length; i += CHUNK) chunks.push(json.slice(i, i + CHUNK));
+    var meta = JSON.stringify({ n: chunks.length, updated: state.updated || Date.now() });
+    cloudState = 'syncing';
+    return cGet('meta').then(function(oldRaw){
+      var oldN = 0;
+      try{ oldN = JSON.parse(oldRaw).n || 0; }catch(e){}
+      var ops = [cSet('meta', meta)];
+      chunks.forEach(function(c, idx){ ops.push(cSet('s' + idx, c)); });
+      for(var j = chunks.length; j < oldN; j++) ops.push(cRemove('s' + j));
+      return Promise.all(ops);
+    }).then(function(results){
+      var ok = results.every(Boolean);
+      cloudState = ok ? 'synced' : 'local';
+      updateSyncBadge();
+      return ok;
+    });
+  }
+
+  function cloudLoad(){
+    if(!cloud) return Promise.resolve(null);
+    return cGet('meta').then(function(raw){
+      if(!raw) return null;
+      var meta = JSON.parse(raw);
+      var keys = [];
+      for(var i = 0; i < (meta.n || 0); i++) keys.push('s' + i);
+      if(!keys.length) return null;
+      return cGetMany(keys).then(function(vals){
+        var json = keys.map(function(k){ return vals[k] || ''; }).join('');
+        try{
+          var st = JSON.parse(json);
+          st.updated = meta.updated;
+          return st;
+        }catch(e){ return null; }
+      });
+    }).catch(function(){ return null; });
+  }
+
+  function scheduleCloudSave(){
+    if(!cloud) return;
+    clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(function(){ cloudSave(); }, 700);
+  }
+
+  /* ---------- persist (local always, cloud when available) ---------- */
+  function persist(){
+    state.updated = Date.now();
+    writeLocal();
+    scheduleCloudSave();
+  }
+
+  /* ---------- seed demo data ---------- */
+  function seedState(){
+    var t = new Date();
+    var y = t.getFullYear(), m = t.getMonth();
+    var shifts = {};
+    var types = [
+      { id:'t1', name:'Дневная',  rate:450, color:PALETTE[0] },
+      { id:'t2', name:'Вечерняя', rate:520, color:PALETTE[1] },
+      { id:'t3', name:'Банкет',   rate:600, color:PALETTE[2] }
+    ];
+    var rateOf = {}; types.forEach(function(x){ rateOf[x.id] = x.rate; });
+
+    function add(yy,mm,dd,typeId,hours,tips,extra,cash){
+      shifts[keyOf(yy,mm,dd)] = {
+        typeId:typeId, hours:hours, rate:rateOf[typeId],
+        tips:tips, extra:extra, cash:cash, note:''
+      };
+    }
+
+    // previous month — filled history
+    var pmM = (m+11)%12, pmY = (m===0) ? y-1 : y;
+    var dimPm = new Date(pmY, pmM+1, 0).getDate();
+    var cnt = 0;
+    for(var d = 2; d <= dimPm && cnt < 15; d += 2){
+      var typeId = cnt%3===0 ? 't3' : (cnt%3===1 ? 't2' : 't1');
+      var tipsArr = [900,1100,800,1500,1900];
+      var hrsVar = [8, 6.5, 9, 7, 8.5, 10, 6, 8][cnt%8];
+      add(pmY, pmM, d, typeId, hrsVar,
+        tipsArr[cnt%5], cnt%5===0 ? 1500 : 0,
+        35000 + ((cnt*3700)%22000));
+      cnt++;
+    }
+
+    // current month — worked days before today, realistic rhythm
+    var worked = [1,2,3,5,6,8,10,12,13,15,17,18,20,22,24,25,27,29,30,31];
+    var wh = [8,6,8,9,7.5,8,6,8,9,7,8,6.5,8,10,8,7,9,8,6,9];
+    var wtips = [1450,850,2100,900,1750,1200,650,1950,2600,1000,1550,700,1800,3200,1250,950,2400,1650,800,2100];
+    for(var wi2 = 0; wi2 < worked.length; wi2++){
+      var dd = worked[wi2];
+      if(dd >= t.getDate()) break;
+      var i = wi2;
+      var tid = (dd%7===5 || dd%7===6) ? 't2' : (i%5===3 ? 't3' : 't1');
+      add(y, m, dd, tid, wh[wi2], wtips[wi2], i%5===2 ? 1200 : 0,
+        42000 + ((i*4700)%24000));
+    }
+
+    // upcoming planned shifts (tips/cash empty)
+    var dim = new Date(y, m+1, 0).getDate();
+    for(var k = 1; k <= 4; k++){
+      var d2 = t.getDate() + k;
+      if(d2 <= dim && k % 2 === 1){
+        add(y, m, d2, (k%4===1) ? 't2' : 't1', 8, 0, 0, 0);
+      }
+    }
+
+    return {
+      userName:'Соня',
+      types:types,
+      shifts:shifts,
+      selected:keyOf(y,m,t.getDate()),
+      month:{ y:y, m:m },
+      updated:0            // demo data never beats real cloud data
+    };
+  }
+
+  var state = readLocal();
+  var isFirstRun = false;
+  if(!state || !state.types || !state.shifts){
+    state = seedState();     // demo data so the app never looks broken
+    isFirstRun = true;
+    writeLocal();            // local only — never push demo to the cloud
+  }
+  var today = new Date();
+  var activeTypeId = null;
+  var sheetKey = null;
+  var sheetIsExisting = false;
+
+  /* ---------- derived ---------- */
+  function income(s){ return s.hours * s.rate + (s.tips||0) + (s.extra||0); }
+  function typeById(id){
+    for(var i=0;i<state.types.length;i++){ if(state.types[i].id===id) return state.types[i]; }
+    return state.types[0];
+  }
+  function shiftsOfMonth(y,m){
+    var out = [];
+    Object.keys(state.shifts).forEach(function(k){
+      var p = parseKey(k);
+      if(p.y===y && p.m===m) out.push({ key:k, date:p, shift:state.shifts[k] });
+    });
+    out.sort(function(a,b){ return a.date.d - b.date.d; });
+    return out;
+  }
+  function isFutureShift(k){
+    var p = parseKey(k);
+    return new Date(p.y, p.m, p.d) > today;
+  }
+  function totalsOf(y,m){
+    var t = { base:0, tips:0, extra:0, cash:0, income:0, hours:0, count:0, days:[],
+              planned:0, plannedCount:0 };
+    Object.keys(state.shifts).forEach(function(k){
+      var p = parseKey(k);
+      if(p.y!==y || p.m!==m) return;
+      var s = state.shifts[k];
+      var inc = income(s);
+      t.hours += s.hours;
+      t.count += 1;
+      t.days.push(p.d);
+      if(isFutureShift(k)){
+        t.planned += inc;
+        t.plannedCount += 1;
+        return;
+      }
+      t.base  += s.hours*s.rate;
+      t.tips  += (s.tips||0);
+      t.extra += (s.extra||0);
+      t.cash  += (s.cash||0);
+    });
+    t.income = t.base + t.tips + t.extra;
+    return t;
+  }
+
+  /* ---------- render: header / month money ---------- */
+  function renderMoneyCard(){
+    var t = totalsOf(state.month.y, state.month.m);
+    $('#mcMonth').textContent = MONTHS_PREP[state.month.m];
+    $('#mcTotal').textContent = fmt(t.income);
+    $('#mcBase').textContent  = fmt(t.base);
+    $('#mcTips').textContent  = fmt(t.tips);
+    $('#mcExtra').textContent = fmt(t.extra);
+    $('#mcCash').textContent  = fmt(t.cash);
+    var planRow = $('#mcPlanRow');
+    if(t.planned > 0){
+      planRow.classList.remove('hidden');
+      $('#mcPlan').textContent = fmt(t.planned);
+    } else {
+      planRow.classList.add('hidden');
+    }
+
+    var pmY = state.month.m===0 ? state.month.y-1 : state.month.y;
+    var pmM = (state.month.m+11)%12;
+    var isCurrent = (state.month.y===today.getFullYear() && state.month.m===today.getMonth());
+    var dayLimit = isCurrent ? today.getDate() : 99;
+    var prev = { income:0 };
+    Object.keys(state.shifts).forEach(function(k){
+      var p = parseKey(k);
+      if(p.y!==pmY || p.m!==pmM || p.d>dayLimit) return;
+      prev.income += income(state.shifts[k]);
+    });
+    var chip = $('#mcDelta');
+    if(prev.income > 0 && t.income > 0){
+      var pct = Math.round((t.income-prev.income)/prev.income*100);
+      chip.textContent = (pct>=0?'+':'') + pct + '% к ' + MONTHS_PREP_GEN[pmM];
+      chip.style.display = '';
+    } else {
+      chip.style.display = 'none';
+    }
+  }
+
+  /* ---------- render: calendar ---------- */
+  function renderCalendar(){
+    var y = state.month.y, m = state.month.m;
+    $('#monthLabel').textContent = MONTHS_NOM[m] + ' ' + y;
+    var grid = $('#calendar');
+    grid.innerHTML = '';
+
+    var first = new Date(y, m, 1);
+    var offset = (first.getDay()+6)%7; // Monday first
+    var daysInMonth = new Date(y, m+1, 0).getDate();
+    var t = totalsOf(y, m);
+    var byDay = {};
+    shiftsOfMonth(y,m).forEach(function(item){ byDay[item.date.d] = item.shift; });
+
+    for(var i=0;i<offset;i++){
+      var stub = document.createElement('div');
+      stub.className = 'cal-day out';
+      grid.appendChild(stub);
+    }
+    for(var d=1; d<=daysInMonth; d++){
+      var dt = new Date(y, m, d);
+      var wd = dt.getDay();
+      var k = keyOf(y, m, d);
+      var s = byDay[d];
+      var isToday = (d === today.getDate() && m === today.getMonth() && y === today.getFullYear());
+      var isFuture = dt > today && !s;
+      if(isFuture && false){}
+      var cell = document.createElement('button');
+      cell.className = 'cal-day' + ((wd===0||wd===6) ? ' weekend' : '');
+      if(isToday) cell.classList.add('today');
+      if(isFuture) cell.classList.add('planned');
+      if(k === state.selected) cell.classList.add('selected');
+      cell.setAttribute('data-key', k);
+
+      var html = '<span class="d-num">'+d+'</span>';
+      if(s){
+        var tp = typeById(s.typeId);
+        var fut = dt > today;
+        html += '<span class="d-info">'+
+          (fut
+            ? '<i class="d-dot ring" style="--tp-c:'+tp.color+'"></i><span class="d-amt planned-amt">план</span>'
+            : '<i class="d-dot" style="background:'+tp.color+'"></i><span class="d-amt">'+shortMoney(income(s))+'</span>'+((s.tips>0) ? '<i class="d-tip"></i>' : '')
+          )+'</span>';
+      } else {
+        html += '<span class="d-info"></span>';
+      }
+      cell.innerHTML = html;
+      cell.addEventListener('click', function(ev){
+        var kk = ev.currentTarget.getAttribute('data-key');
+        state.selected = kk;
+        renderCalendar();
+        openShiftSheet(kk);
+      });
+      grid.appendChild(cell);
+    }
+
+    // legend
+    var lg = $('#legend');
+    lg.innerHTML = '';
+    state.types.forEach(function(tp){
+      var el = document.createElement('span');
+      el.className = 'lg';
+      el.innerHTML = '<i style="background:'+tp.color+'"></i>'+tp.name+' · '+fmt(tp.rate)+'/ч';
+      lg.appendChild(el);
+    });
+  }
+
+  /* ---------- render: shift list ---------- */
+  function renderShiftList(){
+    var items = shiftsOfMonth(state.month.y, state.month.m).slice().reverse();
+    var box = $('#shiftList');
+    var lm = totalsOf(state.month.y, state.month.m);
+    $('#listCount').textContent = items.length ? (items.length + ' смен · ' + fmtHours(lm.hours)) : '';
+    if(!items.length){
+      box.innerHTML = '<div class="empty">Пока пусто. Нажми на день в календаре<br>или «+», чтобы добавить смену.</div>';
+      return;
+    }
+    var html = '';
+    items.forEach(function(item){
+      var s = item.shift, tp = typeById(s.typeId);
+      var subs = [fmtHours(s.hours)];
+      if(s.tips>0) subs.push('чаевые ' + fmt(s.tips));
+      if(s.cash>0) subs.push('касса ' + shortMoney(s.cash));
+      html += '<div class="shift-row" data-key="'+item.key+'">'+
+        '<div class="sr-date"><b>'+item.date.d+'</b><span>'+MONTHS_GEN[state.month.m].slice(0,3)+'</span></div>'+
+        '<div class="sr-main">'+
+          '<div class="sr-title"><i style="background:'+tp.color+'"></i>'+tp.name+(isFutureShift(item.key) ? '<span class="plan-badge">план</span>' : '')+'</div>'+
+          '<div class="sr-sub">'+subs.join(' · ')+'</div>'+
+        '</div>'+
+        '<div class="sr-amount">'+fmt(income(s))+'</div>'+
+      '</div>';
+    });
+    box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll('.shift-row'), function(row){
+      row.addEventListener('click', function(){
+        var kk = row.getAttribute('data-key');
+        state.selected = kk;
+        renderCalendar();
+        openShiftSheet(kk);
+      });
+    });
+  }
+
+  /* ---------- render: stats ---------- */
+  function renderStats(){
+    var y = state.month.y, m = state.month.m;
+    var t = totalsOf(y, m);
+    $('#statsMonth').textContent = MONTHS_NOM[m].toLowerCase() + ' ' + y;
+    $('#stTotal').textContent = fmt(t.income);
+    $('#stBase').textContent  = fmt(t.base);
+    $('#stTips').textContent  = fmt(t.tips);
+    $('#stExtra').textContent = fmt(t.extra);
+    $('#stCash').textContent  = fmt(t.cash);
+    $('#stPlan').textContent  = t.planned > 0 ? fmt(t.planned) : '—';
+
+    // weeks (calendar rows within the month)
+    var first = new Date(y, m, 1);
+    var offset = (first.getDay()+6)%7;
+    var daysInMonth = new Date(y, m+1, 0).getDate();
+    var byDay = {};
+    shiftsOfMonth(y,m).forEach(function(item){ byDay[item.date.d] = item.shift; });
+    var weeks = [];
+    var week = { from:1, to:0, sum:0 };
+    var currentWeekIdx = -1;
+    for(var d=1; d<=daysInMonth; d++){
+      week.to = d;
+      var s = byDay[d];
+      var dKey = keyOf(y, m, d);
+      if(s && !isFutureShift(dKey)) week.sum += income(s);
+      var wd2 = new Date(y, m, d).getDay();
+      var isEnd = (wd2===0) || (d===daysInMonth);
+      if(isEnd){
+        weeks.push(week);
+        week = { from:d+1, to:d+1, sum:0 };
+      }
+    }
+    // current week index
+    var todayD = today.getDate();
+    if(m===today.getMonth() && y===today.getFullYear()){
+      for(var wi=0; wi<weeks.length; wi++){
+        if(todayD >= weeks[wi].from && todayD <= weeks[wi].to) currentWeekIdx = wi;
+      }
+    }
+    var maxW = 1;
+    weeks.forEach(function(w){ if(w.sum>maxW) maxW = w.sum; });
+    var barsHtml = '';
+    weeks.forEach(function(w, idx){
+      var h = 8 + Math.round(w.sum/maxW*92);
+      barsHtml += '<div class="bar-col">'+
+        '<div class="bar-val">'+(w.sum>0?shortMoney(w.sum):'')+'</div>'+
+        '<div class="bar'+(idx===currentWeekIdx?' now':'')+'" style="height:'+h+'px"></div>'+
+        '<div class="bar-lab">'+w.from+'–'+w.to+'</div>'+
+      '</div>';
+    });
+    $('#bars').innerHTML = barsHtml;
+    $('#barsSum').textContent = shortMoney(t.income);
+
+    // by type (earned only; planned counted separately)
+    var byType = {};
+    state.types.forEach(function(tp){ byType[tp.id] = { hours:0, sum:0, count:0, plan:0, name:tp.name, color:tp.color }; });
+    shiftsOfMonth(y,m).forEach(function(item){
+      var s = item.shift, tp = typeById(s.typeId);
+      var rec = byType[s.typeId] || (byType[s.typeId] = { hours:0, sum:0, count:0, plan:0, name:tp.name, color:tp.color });
+      if(isFutureShift(item.key)){ rec.plan += income(s); return; }
+      rec.hours += s.hours; rec.sum += income(s); rec.count += 1;
+    });
+    var list = Object.keys(byType).map(function(id){ return byType[id]; })
+      .filter(function(r){ return r.count>0; })
+      .sort(function(a,b){ return b.sum-a.sum; });
+    var btHtml = '';
+    if(!list.length){
+      btHtml = '<div class="empty">В этом месяце ещё нет смен.</div>';
+    } else {
+      list.forEach(function(r){
+        var share = t.income>0 ? Math.round(r.sum/t.income*100) : 0;
+        var planNote = r.plan>0 ? ' · план +'+fmt(r.plan) : '';
+        btHtml += '<div class="type-row">'+
+          '<span class="tr-dot" style="background:'+r.color+'"></span>'+
+          '<span class="tr-name">'+r.name+'<div class="tr-sub">'+shiftsWord(r.count)+' · '+fmtHours(r.hours)+planNote+'</div></span>'+
+          '<span class="tr-sum">'+fmt(r.sum)+'<small>'+share+'% дохода</small></span>'+
+        '</div>'+
+        '<div class="tr-bar"><i style="width:'+share+'%;background:'+r.color+'"></i></div>';
+      });
+    }
+    $('#byType').innerHTML = btHtml;
+
+    $('#avgShift').textContent = t.count ? fmt(t.income/t.count) : '—';
+    $('#avgHour').textContent  = t.hours ? fmt(t.income/t.hours) : '—';
+    $('#totHours').textContent = fmtHours(t.hours);
+  }
+
+  /* ---------- tabs ---------- */
+  var currentTab = 'calendar';
+  function setTab(tab){
+    currentTab = tab;
+    hap('light');
+    $('#view-calendar').classList.toggle('hidden', tab!=='calendar');
+    $('#view-stats').classList.toggle('hidden', tab!=='stats');
+    $('#tabCalendar').classList.toggle('active', tab==='calendar');
+    $('#tabStats').classList.toggle('active', tab==='stats');
+    window.scrollTo({ top:0, behavior:'smooth' });
+  }
+  $('#tabCalendar').addEventListener('click', function(){ setTab('calendar'); });
+  $('#tabStats').addEventListener('click', function(){ setTab('stats'); });
+
+  /* ---------- month nav ---------- */
+  function shiftMonth(delta){
+    var y = state.month.y, m = state.month.m + delta;
+    if(m < 0){ m = 11; y--; }
+    if(m > 11){ m = 0; y++; }
+    state.month = { y:y, m:m };
+    persist();
+    renderAll();
+  }
+  $('#prevM').addEventListener('click', function(){ shiftMonth(-1); });
+  $('#nextM').addEventListener('click', function(){ shiftMonth(1); });
+  $('#todayBtn').addEventListener('click', function(){
+    var t = new Date();
+    state.month = { y:t.getFullYear(), m:t.getMonth() };
+    state.selected = keyOf(t.getFullYear(), t.getMonth(), t.getDate());
+    persist();
+    renderAll();
+    setTab('calendar');
+  });
+
+  /* ---------- sheet infra ---------- */
+  var backdrop = $('#backdrop');
+  var sheet = $('#sheet');
+  var settingsSheet = $('#settingsSheet');
+  var toastTimer = null;
+
+  function showToast(text){
+    var el = $('#toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 1800);
+  }
+  function openLayer(el){
+    backdrop.classList.add('show');
+    el.classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+  function closeLayers(){
+    backdrop.classList.remove('show');
+    sheet.classList.remove('open');
+    settingsSheet.classList.remove('open');
+    document.body.style.overflow = '';
+  }
+  backdrop.addEventListener('click', closeLayers);
+  $('#sheetClose').addEventListener('click', closeLayers);
+  $('#settingsClose').addEventListener('click', closeLayers);
+  $('#settingsDone').addEventListener('click', closeLayers);
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeLayers(); });
+
+  /* ---------- shift sheet ---------- */
+  function rebuildTypeChips(){
+    var box = $('#typeChips');
+    box.innerHTML = '';
+    state.types.forEach(function(tp){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (tp.id===activeTypeId ? ' active' : '');
+      b.innerHTML = '<span class="c-name"><i style="background:'+tp.color+'"></i>'+tp.name+'</span>'+
+                    '<span class="c-rate">'+fmt(tp.rate)+'/час</span>';
+      b.addEventListener('click', function(){
+        activeTypeId = tp.id;
+        $('#fRate').value = tp.rate;
+        rebuildTypeChips();
+        recalcPreview();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function recalcPreview(){
+    var h = num($('#fHours').value);
+    var r = num($('#fRate').value);
+    var tips = num($('#fTips').value);
+    var extra = num($('#fExtra').value);
+    var cash = num($('#fCash').value);
+    var total = h*r + tips + extra;
+
+    var parts = [];
+    if(h>0 && r>0) parts.push(fmtHours(h) + ' × ' + fmt(r));
+    if(tips>0) parts.push(fmt(tips) + ' чаевые');
+    if(extra>0) parts.push(fmt(extra) + ' доп.');
+    var f = $('#pvFormula');
+    var txt = parts.length ? parts.join(' + ') : 'укажи часы и ставку';
+    if(cash>0 && parts.length) txt += ' · касса ' + fmt(cash) + ' (не в доход)';
+    f.textContent = txt;
+    $('#pvSum').textContent = fmt(total);
+  }
+
+  function openShiftSheet(k){
+    sheetKey = k;
+    var p = parseKey(k);
+    var existing = state.shifts[k];
+    sheetIsExisting = !!existing;
+
+    var shiftDate = new Date(p.y,p.m,p.d);
+    var dateLabel = p.d + ' ' + MONTHS_GEN[p.m] + ' · ' + WEEKDAYS[shiftDate.getDay()];
+    if(existing && shiftDate > today) dateLabel += ' · запланирована';
+    $('#sheetTitle').textContent = existing ? 'Смена' : 'Новая смена';
+    $('#sheetSub').textContent = dateLabel;
+    $('#btnDelete').classList.toggle('hidden', !existing);
+    $('#btnSave').textContent = existing ? 'Сохранить изменения' : 'Сохранить смену';
+
+    if(existing){
+      activeTypeId = existing.typeId;
+      $('#fHours').value = existing.hours;
+      $('#fRate').value = existing.rate;
+      $('#fTips').value = existing.tips > 0 ? existing.tips : '';
+      $('#fExtra').value = existing.extra > 0 ? existing.extra : '';
+      $('#fCash').value = existing.cash > 0 ? existing.cash : '';
+    } else {
+      activeTypeId = state.types[0].id;
+      $('#fHours').value = 8;
+      $('#fRate').value = state.types[0].rate;
+      $('#fTips').value = '';
+      $('#fExtra').value = '';
+      $('#fCash').value = '';
+    }
+    rebuildTypeChips();
+    recalcPreview();
+    openLayer(sheet);
+  }
+
+  ['fHours','fRate','fTips','fExtra','fCash'].forEach(function(id){
+    document.getElementById(id).addEventListener('input', recalcPreview);
+  });
+
+  $('#btnSave').addEventListener('click', function(){
+    if(!sheetKey) return;
+    var h = num($('#fHours').value);
+    var r = num($('#fRate').value);
+    if(h <= 0){ showToast('Укажи часы'); $('#fHours').focus(); return; }
+    if(r <= 0){ showToast('Укажи ставку'); $('#fRate').focus(); return; }
+    var wasExisting = !!state.shifts[sheetKey];
+    state.shifts[sheetKey] = {
+      typeId: activeTypeId,
+      hours: h,
+      rate: r,
+      tips: num($('#fTips').value),
+      extra: num($('#fExtra').value),
+      cash: num($('#fCash').value),
+      note: ''
+    };
+    persist();
+    hap('ok');
+    closeLayers();
+    renderAll();
+    showToast(wasExisting ? 'Смена обновлена' : 'Смена сохранена · ' + fmt(h*r + num($('#fTips').value) + num($('#fExtra').value)));
+  });
+
+  $('#btnDelete').addEventListener('click', function(){
+    if(!sheetKey || !state.shifts[sheetKey]) return;
+    var sure = window.confirm('Удалить смену за этот день?');
+    if(!sure) return;
+    delete state.shifts[sheetKey];
+    persist();
+    hap('err');
+    closeLayers();
+    renderAll();
+    showToast('Смена удалена');
+  });
+
+  /* ---------- FAB ---------- */
+  $('#fab').addEventListener('click', function(){
+    var k = state.selected || keyOf(today.getFullYear(), today.getMonth(), today.getDate());
+    openShiftSheet(k);
+  });
+
+  /* ---------- settings ---------- */
+  function renderTypeEditList(){
+    var box = $('#typeEditList');
+    box.innerHTML = '';
+    state.types.forEach(function(tp, idx){
+      var row = document.createElement('div');
+      row.className = 'type-edit';
+      row.innerHTML =
+        '<span class="te-dot" style="background:'+tp.color+'"></span>'+
+        '<input class="te-name" value="'+tp.name.replace(/"/g,'&quot;')+'" aria-label="Название типа">'+
+        '<input class="te-rate" inputmode="numeric" value="'+tp.rate+'" aria-label="Ставка">'+
+        '<button class="te-del" aria-label="Удалить тип">✕</button>';
+      var nameInp = row.querySelector('.te-name');
+      var rateInp = row.querySelector('.te-rate');
+      nameInp.addEventListener('input', function(){ tp.name = nameInp.value || 'Без названия'; persist(); renderCalendar(); rebuildTypeChips(); });
+      rateInp.addEventListener('input', function(){ tp.rate = num(rateInp.value); persist(); renderCalendar(); rebuildTypeChips(); });
+      row.querySelector('.te-del').addEventListener('click', function(){
+        if(state.types.length <= 1){ showToast('Нужен хотя бы один тип'); return; }
+        var used = Object.keys(state.shifts).some(function(k){ return state.shifts[k].typeId === tp.id; });
+        if(used){ showToast('Тип используется в сменах'); return; }
+        state.types = state.types.filter(function(x){ return x.id !== tp.id; });
+        persist();
+        renderTypeEditList();
+        renderAll();
+      });
+      box.appendChild(row);
+    });
+  }
+
+  function openSettings(){
+    $('#fName').value = state.userName || '';
+    renderTypeEditList();
+    openLayer(settingsSheet);
+  }
+  $('#btnSettings').addEventListener('click', openSettings);
+  $('#btnAvatar').addEventListener('click', openSettings);
+
+  $('#fName').addEventListener('input', function(){
+    state.userName = $('#fName').value || 'друг';
+    persist();
+    $('#userName').textContent = state.userName;
+    $('#btnAvatar').textContent = (state.userName[0]||'С').toUpperCase();
+  });
+
+  $('#btnAddType').addEventListener('click', function(){
+    var id = 't' + (Date.now() % 100000);
+    var color = PALETTE[state.types.length % PALETTE.length];
+    state.types.push({ id:id, name:'Новый тип', rate:450, color:color });
+    persist();
+    renderTypeEditList();
+    renderAll();
+    showToast('Тип добавлен — задай название и ставку');
+  });
+
+  /* ---------- global render ---------- */
+  function renderAll(){
+    renderMoneyCard();
+    renderCalendar();
+    renderShiftList();
+    renderStats();
+    $('#userName').textContent = state.userName || 'друг';
+    $('#btnAvatar').textContent = ((state.userName||'С')[0]||'С').toUpperCase();
+  }
+
+  renderAll();
+
+  /* ---------- sync badge + cloud merge ---------- */
+  function updateSyncBadge(){
+    var el = document.getElementById('syncBadge');
+    if(!el) return;
+    if(!cloud){ el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    if(cloudState === 'syncing'){ el.textContent = 'Синхронизация…'; el.dataset.st = 'warn'; }
+    else if(cloudState === 'synced'){ el.textContent = 'Сохранено в Telegram'; el.dataset.st = 'ok'; }
+    else { el.textContent = 'Только на устройстве'; el.dataset.st = 'muted'; }
+  }
+
+  function mergeFromCloud(cloudStateObj){
+    if(!cloudStateObj || !cloudStateObj.shifts) return false;
+    var localUpdated = state.updated || 0;
+    var remoteUpdated = cloudStateObj.updated || 0;
+    // local is demo/fresh (updated===0) → cloud always wins
+    var localIsSeeded = (localUpdated === 0);
+    if(!localIsSeeded && remoteUpdated <= localUpdated) return false;
+
+    // remote is newer: adopt it, but never lose local shifts that cloud lacks
+    var merged = Object.assign({}, cloudStateObj.shifts);
+    Object.keys(state.shifts).forEach(function(k){
+      if(!merged[k]) merged[k] = state.shifts[k];
+    });
+    // keep the freshest type list / name (prefer remote when newer)
+    state = {
+      userName: cloudStateObj.userName || state.userName,
+      types: (cloudStateObj.types && cloudStateObj.types.length) ? cloudStateObj.types : state.types,
+      shifts: merged,
+      selected: state.selected,
+      month: state.month,
+      updated: remoteUpdated || Date.now()
+    };
+    writeLocal();
+    renderAll();
+    return true;
+  }
+
+  var shareBtn = document.getElementById('btnShare');
+  if(shareBtn) shareBtn.addEventListener('click', function(){ hap('light'); shareSummary(); });
+
+  if(cloud){
+    cloudState = 'syncing';
+    updateSyncBadge();
+    cloudLoad().then(function(remote){
+      if(remote){
+        mergeFromCloud(remote);
+        cloudState = 'synced';
+      } else if(!isFirstRun){
+        cloudSave();       // returning user with local data → back it up
+      } else {
+        cloudState = 'synced';   // demo mode: nothing to sync yet
+      }
+      updateSyncBadge();
+    }).catch(function(){
+      cloudState = 'local';
+      updateSyncBadge();
+    });
+  }
+
+  /* ---------- first-run welcome ---------- */
+  var WELCOME_KEY = 'sm-welcome-v1';
+  var welcomeSheet = document.getElementById('welcomeSheet');
+  var backdropEl = document.getElementById('backdrop');
+
+  function openWelcome(){
+    document.getElementById('welcomeSyncText').textContent = cloud
+      ? 'Сохраняются в Telegram — открывай с любого устройства'
+      : 'Сохраняются на этом устройстве';
+    backdropEl.classList.add('show');
+    welcomeSheet.classList.add('open');
+  }
+  function closeWelcome(){
+    welcomeSheet.classList.remove('open');
+    backdropEl.classList.remove('show');
+    try{ localStorage.setItem(WELCOME_KEY, '1'); }catch(e){}
+  }
+  var welcomeCloseBtn = document.getElementById('welcomeClose');
+  var welcomeStartBtn = document.getElementById('welcomeStart');
+  if(welcomeCloseBtn) welcomeCloseBtn.addEventListener('click', closeWelcome);
+  if(welcomeStartBtn) welcomeStartBtn.addEventListener('click', function(){ hap('light'); closeWelcome(); });
+  backdropEl.addEventListener('click', function(){
+    if(welcomeSheet.classList.contains('open')) closeWelcome();
+  });
+
+  var seenWelcome = false;
+  try{ seenWelcome = localStorage.getItem(WELCOME_KEY) === '1'; }catch(e){}
+  if(!seenWelcome) setTimeout(openWelcome, 500);
+
+  /* ---------- share summary to any chat ---------- */
+  function shareSummary(){
+    var t = totalsOf(state.month.y, state.month.m);
+    var text =
+      '[b]Смена · итоги за ' + MONTHS_NOM[state.month.m].toLowerCase() + ' ' + state.month.y + '[/b]\n' +
+      'Доход: [b]' + fmt(t.income) + '[/b]\n' +
+      '· часы × ставка: ' + fmt(t.base) + '\n' +
+      '· чаевые: ' + fmt(t.tips) + '\n' +
+      '· доп.: ' + fmt(t.extra) + '\n' +
+      'Часов: ' + fmtHours(t.hours) + ' · смен: ' + t.count + '\n' +
+      'Касса: ' + fmt(t.cash) + ' (оборот)';
+    var tgShare = 'https://t.me/share/url?url=' + encodeURIComponent('https://t.me') + '&text=' + encodeURIComponent(text.replace(/\[\/?b\]/g, ''));
+    if(tgApp && tgApp.openTelegramLink){
+      try{ tgApp.openTelegramLink(tgShare); return; }catch(e){}
+    }
+    window.open(tgShare, '_blank');
+  }
+})();
+</script>
+</body>
+</html>

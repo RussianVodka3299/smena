@@ -1,0 +1,46 @@
+# Бесплатный «сервер» для бота: GitHub Actions.
+# Запускается каждые 5 минут, отвечает на команды и шлёт напоминания.
+# Ни VPS, ни карты — только этот workflow.
+name: Smena bot
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write        # чтобы коммитить bot/state.json (режим «просто»)
+
+concurrency:
+  group: smena-bot
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bot tick
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          WEBAPP_URL: ${{ vars.WEBAPP_URL }}
+          DEFAULT_TZ: Europe/Samara
+          # Режим Б (приватный gist) — раскомментируйте и задайте секреты, если не хотите state в репозитории:
+          # GH_PAT: ${{ secrets.GH_PAT }}
+          # REMINDER_GIST_ID: ${{ secrets.REMINDER_GIST_ID }}
+        run: python bot/bot_gh.py
+
+      - name: Persist state
+        run: |
+          if [ -n "$(git status --porcelain bot/state.json)" ]; then
+            git config user.name "smena-bot"
+            git config user.email "smena-bot@users.noreply.github.com"
+            git add bot/state.json
+            git commit -m "bot: state update [skip ci]"
+            git push
+          fi
