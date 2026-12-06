@@ -104,6 +104,7 @@
     font-size:38px;font-weight:800;letter-spacing:-.03em;line-height:1.1;
     margin-top:6px;font-variant-numeric:tabular-nums;
   }
+  .mc-hint{position:relative;z-index:1;font-size:11.5px;color:rgba(255,255,255,.55);margin-top:2px;font-weight:600}
   .mc-split{
     position:relative;z-index:1;
     display:flex;gap:8px;margin-top:14px;
@@ -180,6 +181,7 @@
   .sr-amount{font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
   .sr-amount small{display:block;font-size:9.5px;color:var(--amber);font-weight:700;margin-top:1px}
   .empty{padding:14px 4px;font-size:12.5px;color:var(--muted);text-align:center;line-height:1.5}
+  .empty-big{font-size:14px;font-weight:800;color:#4B4239;margin-bottom:4px}
 
   /* ---------- Tabbar ---------- */
   .tabbar{
@@ -323,7 +325,7 @@
 <div class="app">
   <header class="top">
     <div>
-      <div class="hello-title">Привет, <span id="userName">Соня</span></div>
+      <div class="hello-title">Привет, <span id="userName">друг</span></div>
       <div class="hello-sub">Твои смены и доход</div>
       <div class="sync-badge hidden" id="syncBadge">Только на устройстве</div>
     </div>
@@ -343,6 +345,7 @@
         <div class="mc-chip" id="mcDelta">—</div>
       </div>
       <div class="mc-sum" id="mcTotal">0 ₽</div>
+      <div class="mc-hint hidden" id="mcHint">Поставь первую смену — тапни день в календаре</div>
       <div class="mc-split">
         <div><div class="mc-k">Ставка</div><div class="mc-v" id="mcBase">0 ₽</div></div>
         <div><div class="mc-k">Чаевые</div><div class="mc-v" id="mcTips">0 ₽</div></div>
@@ -456,7 +459,7 @@
     </div>
     <div class="field">
       <label>Ставка, ₽/час</label>
-      <input id="fRate" inputmode="numeric" placeholder="450" autocomplete="off">
+      <input id="fRate" inputmode="numeric" placeholder="350" autocomplete="off">
     </div>
   </div>
 
@@ -517,6 +520,7 @@
   </div>
 
   <button class="btn-primary" id="settingsDone">Готово</button>
+  <button class="btn-danger" id="btnReset" style="margin-top:10px">Сбросить все данные</button>
 </div>
 
 <div class="toast" id="toast">Смена сохранена</div>
@@ -535,9 +539,9 @@
   </div>
 
   <div class="welcome-list">
-    <div class="wl-row"><span class="wl-ico" style="background:#FBE7DE">1</span><div><b>Тапни день в календаре</b><span>и поставь себе смену: часы и ставку</span></div></div>
-    <div class="wl-row"><span class="wl-ico" style="background:#E1F2EA">2</span><div><b>Добавь чаевые и кассу</b><span>оприходуй чай и внеси кассу за смену</span></div></div>
-    <div class="wl-row"><span class="wl-ico" style="background:#ECE8FB">3</span><div><b>Смотри итоги</b><span>за смену, месяц и по типам смен</span></div></div>
+    <div class="wl-row"><span class="wl-ico" style="background:#FBE7DE">1</span><div><b>Задай свою ставку</b><span>в настройках ⚙ — ₽ в час. Потом можно добавить типы смен (день, вечер, банкет)</span></div></div>
+    <div class="wl-row"><span class="wl-ico" style="background:#E1F2EA">2</span><div><b>Ставь смены в календаре</b><span>тапни день: часы, чаевые, доп. заработок и касса</span></div></div>
+    <div class="wl-row"><span class="wl-ico" style="background:#ECE8FB">3</span><div><b>Смотри итоги</b><span>за смену и месяц — сколько заработал</span></div></div>
   </div>
 
   <div class="preview" style="margin-top:6px">
@@ -549,6 +553,7 @@
   </div>
 
   <button class="btn-primary" id="welcomeStart">Понятно, поехали</button>
+  <button class="btn-ghost" id="welcomeRate" style="margin:8px 0 0">Указать ставку сейчас</button>
 </div>
 
 <style>
@@ -707,77 +712,28 @@
     scheduleCloudSave();
   }
 
-  /* ---------- seed demo data ---------- */
-  function seedState(){
+  /* ---------- fresh start (no demo data) ---------- */
+  function freshState(){
     var t = new Date();
-    var y = t.getFullYear(), m = t.getMonth();
-    var shifts = {};
-    var types = [
-      { id:'t1', name:'Дневная',  rate:450, color:PALETTE[0] },
-      { id:'t2', name:'Вечерняя', rate:520, color:PALETTE[1] },
-      { id:'t3', name:'Банкет',   rate:600, color:PALETTE[2] }
-    ];
-    var rateOf = {}; types.forEach(function(x){ rateOf[x.id] = x.rate; });
-
-    function add(yy,mm,dd,typeId,hours,tips,extra,cash){
-      shifts[keyOf(yy,mm,dd)] = {
-        typeId:typeId, hours:hours, rate:rateOf[typeId],
-        tips:tips, extra:extra, cash:cash, note:''
-      };
-    }
-
-    // previous month — filled history
-    var pmM = (m+11)%12, pmY = (m===0) ? y-1 : y;
-    var dimPm = new Date(pmY, pmM+1, 0).getDate();
-    var cnt = 0;
-    for(var d = 2; d <= dimPm && cnt < 15; d += 2){
-      var typeId = cnt%3===0 ? 't3' : (cnt%3===1 ? 't2' : 't1');
-      var tipsArr = [900,1100,800,1500,1900];
-      var hrsVar = [8, 6.5, 9, 7, 8.5, 10, 6, 8][cnt%8];
-      add(pmY, pmM, d, typeId, hrsVar,
-        tipsArr[cnt%5], cnt%5===0 ? 1500 : 0,
-        35000 + ((cnt*3700)%22000));
-      cnt++;
-    }
-
-    // current month — worked days before today, realistic rhythm
-    var worked = [1,2,3,5,6,8,10,12,13,15,17,18,20,22,24,25,27,29,30,31];
-    var wh = [8,6,8,9,7.5,8,6,8,9,7,8,6.5,8,10,8,7,9,8,6,9];
-    var wtips = [1450,850,2100,900,1750,1200,650,1950,2600,1000,1550,700,1800,3200,1250,950,2400,1650,800,2100];
-    for(var wi2 = 0; wi2 < worked.length; wi2++){
-      var dd = worked[wi2];
-      if(dd >= t.getDate()) break;
-      var i = wi2;
-      var tid = (dd%7===5 || dd%7===6) ? 't2' : (i%5===3 ? 't3' : 't1');
-      add(y, m, dd, tid, wh[wi2], wtips[wi2], i%5===2 ? 1200 : 0,
-        42000 + ((i*4700)%24000));
-    }
-
-    // upcoming planned shifts (tips/cash empty)
-    var dim = new Date(y, m+1, 0).getDate();
-    for(var k = 1; k <= 4; k++){
-      var d2 = t.getDate() + k;
-      if(d2 <= dim && k % 2 === 1){
-        add(y, m, d2, (k%4===1) ? 't2' : 't1', 8, 0, 0, 0);
-      }
-    }
-
     return {
-      userName:'Соня',
-      types:types,
-      shifts:shifts,
-      selected:keyOf(y,m,t.getDate()),
-      month:{ y:y, m:m },
-      updated:0            // demo data never beats real cloud data
+      userName: '',
+      types: [
+        { id:'t1', name:'Смена', rate:0, color:PALETTE[0] }
+      ],
+      shifts: {},
+      selected: keyOf(t.getFullYear(), t.getMonth(), t.getDate()),
+      month: { y:t.getFullYear(), m:t.getMonth() },
+      firstRun: true,
+      updated: 0            // fresh state never beats real cloud data
     };
   }
 
   var state = readLocal();
   var isFirstRun = false;
   if(!state || !state.types || !state.shifts){
-    state = seedState();     // demo data so the app never looks broken
+    state = freshState();
     isFirstRun = true;
-    writeLocal();            // local only — never push demo to the cloud
+    writeLocal();            // local only — never push empty state to the cloud
   }
   var today = new Date();
   var activeTypeId = null;
@@ -855,6 +811,14 @@
       if(p.y!==pmY || p.m!==pmM || p.d>dayLimit) return;
       prev.income += income(state.shifts[k]);
     });
+    var hint = $('#mcHint');
+    if(hint){
+      var nothingYet = (t.count === 0);
+      hint.classList.toggle('hidden', !nothingYet);
+      // свернём лишние блоки, когда пусто
+      $('.mc-cash').classList.toggle('hidden', nothingYet && !t.planned);
+      $('#mcPlanRow').classList.toggle('hidden', t.planned <= 0);
+    }
     var chip = $('#mcDelta');
     if(prev.income > 0 && t.income > 0){
       var pct = Math.round((t.income-prev.income)/prev.income*100);
@@ -924,12 +888,16 @@
     // legend
     var lg = $('#legend');
     lg.innerHTML = '';
+    var legendShown = 0;
     state.types.forEach(function(tp){
+      if(!(tp.rate > 0)) return;   // пока ставка не задана — нечего показывать
       var el = document.createElement('span');
       el.className = 'lg';
       el.innerHTML = '<i style="background:'+tp.color+'"></i>'+tp.name+' · '+fmt(tp.rate)+'/ч';
       lg.appendChild(el);
+      legendShown++;
     });
+    lg.style.display = legendShown ? '' : 'none';
   }
 
   /* ---------- render: shift list ---------- */
@@ -939,7 +907,10 @@
     var lm = totalsOf(state.month.y, state.month.m);
     $('#listCount').textContent = items.length ? (items.length + ' смен · ' + fmtHours(lm.hours)) : '';
     if(!items.length){
-      box.innerHTML = '<div class="empty">Пока пусто. Нажми на день в календаре<br>или «+», чтобы добавить смену.</div>';
+      box.innerHTML = '<div class="empty">' +
+        '<div class="empty-big">Смен пока нет</div>' +
+        'Тапни день в календаре или «+», чтобы поставить первую смену.' +
+        '</div>';
       return;
     }
     var html = '';
@@ -978,7 +949,11 @@
     $('#stTips').textContent  = fmt(t.tips);
     $('#stExtra').textContent = fmt(t.extra);
     $('#stCash').textContent  = fmt(t.cash);
+    var cashRow = $('#stCash').closest('.row');
+    if(cashRow) cashRow.style.display = (t.cash > 0 || t.income > 0 || t.planned > 0) ? '' : 'none';
     $('#stPlan').textContent  = t.planned > 0 ? fmt(t.planned) : '—';
+    var planRow = $('#stPlan').closest('.row');
+    if(planRow) planRow.style.display = t.planned > 0 ? '' : 'none';
 
     // weeks (calendar rows within the month)
     var first = new Date(y, m, 1);
@@ -1021,6 +996,8 @@
     });
     $('#bars').innerHTML = barsHtml;
     $('#barsSum').textContent = shortMoney(t.income);
+    var barsCard = $('#bars').closest('.card');
+    if(barsCard) barsCard.style.display = t.income > 0 ? '' : 'none';
 
     // by type (earned only; planned counted separately)
     var byType = {};
@@ -1036,7 +1013,7 @@
       .sort(function(a,b){ return b.sum-a.sum; });
     var btHtml = '';
     if(!list.length){
-      btHtml = '<div class="empty">В этом месяце ещё нет смен.</div>';
+      btHtml = '<div class="empty"><div class="empty-big">Пока нет данных</div>Итоги появятся, когда добавишь первую смену.</div>';
     } else {
       list.forEach(function(r){
         var share = t.income>0 ? Math.round(r.sum/t.income*100) : 0;
@@ -1129,10 +1106,10 @@
       b.type = 'button';
       b.className = 'chip' + (tp.id===activeTypeId ? ' active' : '');
       b.innerHTML = '<span class="c-name"><i style="background:'+tp.color+'"></i>'+tp.name+'</span>'+
-                    '<span class="c-rate">'+fmt(tp.rate)+'/час</span>';
+                    '<span class="c-rate">'+(tp.rate > 0 ? fmt(tp.rate)+'/час' : 'ставка не задана')+'</span>';
       b.addEventListener('click', function(){
         activeTypeId = tp.id;
-        $('#fRate').value = tp.rate;
+        if(tp.rate > 0) $('#fRate').value = tp.rate;
         rebuildTypeChips();
         recalcPreview();
       });
@@ -1183,7 +1160,7 @@
     } else {
       activeTypeId = state.types[0].id;
       $('#fHours').value = 8;
-      $('#fRate').value = state.types[0].rate;
+      $('#fRate').value = state.types[0].rate > 0 ? state.types[0].rate : '';
       $('#fTips').value = '';
       $('#fExtra').value = '';
       $('#fCash').value = '';
@@ -1269,6 +1246,9 @@
 
   function openSettings(){
     $('#fName').value = state.userName || '';
+    var ph = '';
+    try{ ph = (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user && tgApp.initDataUnsafe.user.first_name) || ''; }catch(e){}
+    $('#fName').placeholder = ph || 'Как тебя зовут';
     renderTypeEditList();
     openLayer(settingsSheet);
   }
@@ -1276,7 +1256,7 @@
   $('#btnAvatar').addEventListener('click', openSettings);
 
   $('#fName').addEventListener('input', function(){
-    state.userName = $('#fName').value || 'друг';
+    state.userName = $('#fName').value;
     persist();
     $('#userName').textContent = state.userName;
     $('#btnAvatar').textContent = (state.userName[0]||'С').toUpperCase();
@@ -1292,14 +1272,36 @@
     showToast('Тип добавлен — задай название и ставку');
   });
 
+  /* ---------- reset all data ---------- */
+  document.getElementById('btnReset').addEventListener('click', function(){
+    var sure = window.confirm('Удалить все смены и настройки? Это действие нельзя отменить.');
+    if(!sure) return;
+    state = freshState();
+    state.updated = Date.now();
+    writeLocal();
+    if(cloud) cloudSave();
+    hap('err');
+    closeLayers();
+    renderAll();
+    try{ localStorage.removeItem(WELCOME_KEY); }catch(e){}
+    showToast('Все данные удалены');
+  });
+
   /* ---------- global render ---------- */
+  function displayName(){
+    var tgName = '';
+    try{ tgName = (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user && tgApp.initDataUnsafe.user.first_name) || ''; }catch(e){}
+    return state.userName || tgName || 'друг';
+  }
+
   function renderAll(){
     renderMoneyCard();
     renderCalendar();
     renderShiftList();
     renderStats();
-    $('#userName').textContent = state.userName || 'друг';
-    $('#btnAvatar').textContent = ((state.userName||'С')[0]||'С').toUpperCase();
+    var nm = displayName();
+    $('#userName').textContent = nm;
+    $('#btnAvatar').textContent = (nm[0]||'С').toUpperCase();
   }
 
   renderAll();
@@ -1385,6 +1387,8 @@
   var welcomeStartBtn = document.getElementById('welcomeStart');
   if(welcomeCloseBtn) welcomeCloseBtn.addEventListener('click', closeWelcome);
   if(welcomeStartBtn) welcomeStartBtn.addEventListener('click', function(){ hap('light'); closeWelcome(); });
+  var welcomeRateBtn = document.getElementById('welcomeRate');
+  if(welcomeRateBtn) welcomeRateBtn.addEventListener('click', function(){ hap('light'); closeWelcome(); setTimeout(openSettings, 250); });
   backdropEl.addEventListener('click', function(){
     if(welcomeSheet.classList.contains('open')) closeWelcome();
   });
