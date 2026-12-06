@@ -155,6 +155,75 @@ def _read_local(path):
         return None
 
 
+def _svc_key(e):
+    """Ключ уникальности записи обслуживания."""
+    return (e.get("m"), e.get("u"))
+
+
+def merge_state(local, remote):
+    """Объединяем два состояния, не теряя записи.
+
+    Появилось после реального случая: cron-job и «живой» бот работали
+    одновременно, каждый прочитал старое состояние и записал своё —
+    записи, сделанные живым ботом, затирались.
+
+    Теперь записи обслуживания НИКОГДА не теряются: объединяем по (msg_id, user_id).
+    Напоминания — побеждает более свежая настройка.
+    """
+    out = dict(remote or {})
+
+    # --- обслуживание: объединение множеств ---
+    lsvc = (local or {}).get("svc") or {}
+    rsvc = out.get("svc") or {}
+    merged_svc = {}
+    for chat_id in set(lsvc) | set(rsvc):
+        l = lsvc.get(chat_id) or {}
+        r = rsvc.get(chat_id) or {}
+        by_key = {}
+        for e in (r.get("e") or []):
+            by_key[_svc_key(e)] = e
+        for e in (l.get("e") or []):
+            by_key[_svc_key(e)] = e          # локальные приоритетнее при совпадении
+        entries = sorted(by_key.values(), key=lambda e: e.get("t") or 0)
+        item = {"e": entries}
+        # пояс беседы: свежий из любого источника
+        tz = r.get("tz") or l.get("tz")
+        if tz:
+            item["tz"] = tz
+        merged_svc[chat_id] = item
+    out["svc"] = merged_svc
+
+    # --- напоминания ---
+    rem = dict(out.get("reminders") or {})
+    for uid, cfg in ((local or {}).get("reminders") or {}).items():
+        cur = rem.get(uid)
+        if not cur:
+            rem[uid] = cfg
+        else:
+            # побеждает та настройка, что менялась позже
+            if (cfg.get("last_sent") or "") > (cur.get("last_sent") or ""):
+                rem[uid] = cfg
+    out["reminders"] = rem
+
+    # offset — максимальный, чтобы не обработать одно сообщение дважды
+    out["offset"] = max(int((local or {}).get("offset") or 0), int(out.get("offset") or 0))
+    if (local or {}).get("_bot_username"):
+        out["_bot_username"] = local["_bot_username"]
+    return out
+
+
+def read_remote_state():
+    """Читаем состояние прямо из git (то, что лежит в репозитории сейчас)."""
+    import subprocess
+    try:
+        subprocess.run(["git", "fetch", "origin", "main"], capture_output=True, timeout=60)
+        subprocess.run(["git", "checkout", "origin/main", "--", "bot/state.json"],
+                       capture_output=True, timeout=30)
+    except Exception as e:
+        print(f"git fetch failed: {e}", file=sys.stderr)
+    return load_state()
+
+
 def _decode(content):
     """Текст файла -> dict. Поддерживает старое (открытое) и новое (шифр) состояние."""
     if not content:
@@ -198,7 +267,19 @@ def load_state():
     return st
 
 
-def save_state(state):
+def save_state(state, merge=True):
+    """Сохраняем состояние.
+
+    merge=True — перед записью подтягиваем то, что уже лежит в репозитории,
+    и объединяем. Это защита от затирания: другой процесс мог успеть записать.
+    """
+    if merge:
+        try:
+            remote = read_remote_state()
+            state = merge_state(state, remote)
+        except Exception as e:
+            print(f"merge skipped: {e}", file=sys.stderr)
+
     # чистим старые записи, чтобы файл не разрастался
     cutoff = datetime.now(tz=ZoneInfo("UTC")).timestamp() - KEEP_DAYS * 86400
     for chat in state.get("svc", {}).values():
@@ -220,7 +301,6 @@ def save_state(state):
             print("Не удалось сохранить state в gist", file=sys.stderr)
         return
 
-    # локально: держим предыдущую версию как резерв
     old = _read_local(STATE_PATH)
     if old:
         try:
