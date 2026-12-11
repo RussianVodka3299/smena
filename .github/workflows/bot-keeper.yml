@@ -47,9 +47,8 @@ jobs:
           RUNNING=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/$REPO/actions/workflows/bot.yml/runs?per_page=10" \
             | jq '[.workflow_runs[]
-                   | select(.status == "in_progress" or .status == "queued")
-                   | select(.run_started_at != null)
-                   | select((now - (".run_started_at" as $x | $x | fromdate)) < 21600)] | length' 2>/dev/null || echo 0)
+                   | select(.status == "in_progress" or .status == "queued")] | length')
+          RUNNING=${RUNNING:-0}
           echo "активных запусков: $RUNNING"
 
           # 3. Решение: бот считается живым, если есть запуск И он недавно сохранял
