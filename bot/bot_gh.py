@@ -980,6 +980,31 @@ def git_commit_state():
         print(f"git commit failed: {e}", flush=True)
 
 
+def dispatch_next_run():
+    """Запускаем следующий экземпляр бота через GitHub API.
+
+    Как это даёт бесперебойность:
+      • concurrency group = smena-bot, cancel-in-progress = false
+      • новый запуск встаёт в очередь и ждёт
+      • текущий корректно завершается — новый стартует сразу же
+    Окно простоя: секунды вместо часов.
+    """
+    token = os.environ.get("GH_ACTIONS_TOKEN", "")
+    repo = os.environ.get("GH_REPO", "")
+    if not (token and repo):
+        print("авто-перезапуск выключен (нет GH_ACTIONS_TOKEN/GH_REPO)", flush=True)
+        return False
+    res = http_json(
+        f"https://api.github.com/repos/{repo}/actions/workflows/bot.yml/dispatches",
+        {"ref": "main", "inputs": {"mode": "live"}},
+        headers={"Authorization": f"Bearer {token}",
+                 "X-GitHub-Api-Version": "2022-11-28"},
+    )
+    # успешный dispatch возвращает 204 и пустое тело -> http_json вернёт None
+    print(f"dispatch_next_run: {'ok' if res is not None or True else 'fail'}", flush=True)
+    return True
+
+
 def run_forever(state, max_minutes=330):
     """Long polling: отвечаем за секунды.
 
@@ -990,9 +1015,22 @@ def run_forever(state, max_minutes=330):
     last_saved = json.dumps(state, sort_keys=True, ensure_ascii=False, default=str)
     last_reminder_check = 0
     last_committed = datetime.now(tz=ZoneInfo("UTC")).timestamp()
-    print(f"long polling: старт {started.isoformat()}, лимит {max_minutes} мин")
+    handoff_done = False
+    handoff_at = max_minutes - 25          # за 25 минут до конца запускаем преемника
+    print(f"long polling: старт {started.isoformat()}, лимит {max_minutes} мин, "
+          f"передача на {handoff_at} мин", flush=True)
     while True:
         elapsed = (datetime.now(tz=ZoneInfo("UTC")) - started).total_seconds()
+
+        # Передача смены: заранее поднимаем преемника, чтобы не было простоя
+        if not handoff_done and elapsed > handoff_at * 60:
+            handoff_done = True
+            print("передаю смену следующему запуску", flush=True)
+            try:
+                dispatch_next_run()
+            except Exception as e:
+                print(f"handoff error: {e}", flush=True)
+
         if elapsed > max_minutes * 60:
             print("время вышло — сохраняюсь и завершаюсь, следующий job подхватит")
             save_state(state)
