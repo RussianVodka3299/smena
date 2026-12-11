@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: write        # чтобы коммитить bot/state.json
+  actions: write         # чтобы запускать свой же следующий экземпляр
 
 concurrency:
   # КРИТИЧНО: только один бот одновременно.
@@ -47,7 +48,11 @@ jobs:
           SYNC_URL: ${{ vars.SYNC_URL }}
           SVC_SECRET: ${{ secrets.SVC_SECRET }}
           BOT_MODE: loop
+          # Передача смены: за 25 мин до конца бот сам ставит в очередь
+          # следующий запуск. Простой — секунды вместо часов.
           BOT_MAX_MINUTES: "330"
+          GH_ACTIONS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: python bot/bot_gh.py
 
       # Процесс коммитит состояние сам, каждые 3 минуты (см. git_commit_state).
