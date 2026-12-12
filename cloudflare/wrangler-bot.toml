@@ -1,0 +1,21 @@
+name = "smena-bot"
+main = "bot.js"
+compatibility_date = "2025-01-01"
+
+# Тот же KV, что у smena-sync: бот читает svc:<uid>, которые показывает приложение.
+[[kv_namespaces]]
+binding = "SMENA_KV"
+id = "4f02dd4a182f416b8877050f687afbf7"
+
+# Cron: раз в 5 минут проверять напоминания (workers free: до 5 триггеров)
+[triggers]
+crons = ["*/5 * * * *"]
+
+# WEBAPP_URL и DEFAULT_TZ — обычные переменные
+[vars]
+WEBAPP_URL = "https://russianvodka3299.github.io/smena/"
+DEFAULT_TZ = "Europe/Samara"
+
+# BOT_TOKEN и WEBHOOK_SECRET — секретами:
+#   npx wrangler secret put BOT_TOKEN --config wrangler-bot.toml
+#   npx wrangler secret put WEBHOOK_SECRET --config wrangler-bot.toml
